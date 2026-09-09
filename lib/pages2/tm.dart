@@ -1,4 +1,3 @@
-
 import 'package:khudkibook/pages2/tp.dart';
 // ignore: unused_import
 import 'package:provider/provider.dart';

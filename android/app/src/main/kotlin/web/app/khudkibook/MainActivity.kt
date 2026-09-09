@@ -1,4 +1,4 @@
-package com.example.khudkibook
+package web.app.khudkibook
 
 import io.flutter.embedding.android.FlutterActivity
 

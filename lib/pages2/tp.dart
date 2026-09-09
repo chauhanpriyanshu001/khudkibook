@@ -1,11 +1,9 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
-
-
 class ThemePreferences {
   // ignore: constant_identifier_names
   static const PREF_KEY = "PREF_KEY";
-  
+
   // get SharedPreferences => null;
   setTheme(bool value) async {
     SharedPreferences sharedPreferences = await SharedPreferences.getInstance();
@@ -14,6 +12,6 @@ class ThemePreferences {
 
   getTheme() async {
     SharedPreferences sharedPreferences = await SharedPreferences.getInstance();
-    return sharedPreferences.getBool(PREF_KEY);
+    return sharedPreferences.getBool(PREF_KEY) ?? false;
   }
 }
