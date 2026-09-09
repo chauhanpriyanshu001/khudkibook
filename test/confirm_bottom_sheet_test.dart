@@ -20,40 +20,40 @@ void main() {
     tester.view.physicalSize = const Size(1080, 2280);
     tester.view.devicePixelRatio = 2.0;
 
-    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
-    final BuildContext captured = tester.element(find.byType(SizedBox));
-    final ThemeData theme = MyTheme.lightTheme(captured);
-
-    await tester.pumpWidget(MaterialApp(
-      theme: theme,
-      home: Scaffold(
-        body: Builder(
-          builder: (context) => RefreshIndicator(
-            onRefresh: () async {},
-            child: ListView.separated(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.all(12),
-              itemCount: 1,
-              separatorBuilder: (_, __) => const SizedBox(height: 8),
-              itemBuilder: (context, index) => Card(
-                margin: EdgeInsets.zero,
-                child: ListTile(
-                  title:
-                      'book.pdf'.text.bold.color(context.primaryColor).make(),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        icon: const Icon(Icons.menu_book),
-                        onPressed: () {},
-                        tooltip: 'Open',
+    await tester.pumpWidget(
+      Builder(
+        builder: (context) => MaterialApp(
+          theme: MyTheme.lightTheme(context),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => RefreshIndicator(
+                onRefresh: () async {},
+                child: ListView.separated(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.all(12),
+                  itemCount: 1,
+                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                  itemBuilder: (context, index) => Card(
+                    margin: EdgeInsets.zero,
+                    child: ListTile(
+                      title:
+                          'book.pdf'.text.bold.color(context.primaryColor).make(),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.menu_book),
+                            onPressed: () {},
+                            tooltip: 'Open',
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.delete_outline),
+                            onPressed: () => confirmDelete(context),
+                            tooltip: 'Delete',
+                          ),
+                        ],
                       ),
-                      IconButton(
-                        icon: const Icon(Icons.delete_outline),
-                        onPressed: () => confirmDelete(context),
-                        tooltip: 'Delete',
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -61,7 +61,7 @@ void main() {
           ),
         ),
       ),
-    ));
+    );
     await tester.pump();
 
     await tester.tap(find.byTooltip('Delete'));

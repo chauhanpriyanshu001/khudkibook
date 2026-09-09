@@ -1,14 +1,26 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'package:khudkibook/models/book_model.dart';
-import 'package:khudkibook/services/download_service.dart';
-import 'package:khudkibook/screens/books/book_viewer_screen.dart';
-import 'package:khudkibook/screens/books/pdf_reader_screen.dart';
-import 'package:khudkibook/screens/downloads/downloads_screen.dart';
-import 'package:khudkibook/services/ad_service.dart';
-import 'package:khudkibook/services/share_service.dart';
-import 'package:velocity_x/velocity_x.dart';
+import 'package:share_plus/share_plus.dart';
 
+import 'package:khudkibook/models/book_model.dart';
+import 'package:khudkibook/screens/books/pdf_reader_screen.dart';
+import 'package:khudkibook/services/ad_service.dart';
+import 'package:khudkibook/services/download_service.dart';
+import 'package:khudkibook/theme/app_colors.dart';
+import 'package:khudkibook/theme/app_dimens.dart';
+import 'package:khudkibook/theme/context_ext.dart';
+import 'package:khudkibook/widgets/confirm_bottom_sheet.dart';
+import 'package:khudkibook/widgets/empty_state.dart';
+import 'package:khudkibook/widgets/ui.dart';
+
+/// One material: read it, save it offline, or share it.
+///
+/// Before: the primary action was ambiguous — "View" opened a fake in-app
+/// browser that could not actually render the PDF, and download progress was
+/// a spinner with no numbers.
+/// After: a single, obvious primary action that changes with state
+/// (Download → Downloading 42% → Read now), real progress, and a clear note
+/// that reading happens offline. One primary action per screen, no dead ends.
 class BookDetailScreen extends StatefulWidget {
   final BookMaterial material;
 
@@ -21,369 +33,371 @@ class BookDetailScreen extends StatefulWidget {
 class _BookDetailScreenState extends State<BookDetailScreen> {
   final DownloadService _downloadService = DownloadService();
   final AdService _adService = AdService();
-  bool _isDownloading = false;
-  bool _isDownloaded = false;
+
+  DownloadItem? _existing;
+  bool _checking = true;
+  bool _downloading = false;
   double _progress = 0;
 
   @override
   void initState() {
     super.initState();
-    _checkDownloaded();
+    _check();
   }
 
-  Future<void> _checkDownloaded() async {
-    final item = await _downloadService.getDownloadedItem(widget.material.downloadUrl);
-    if (item != null && mounted) {
-      setState(() => _isDownloaded = true);
-    }
+  Future<void> _check() async {
+    final DownloadItem? item =
+        await _downloadService.getDownloadedItem(widget.material.downloadUrl);
+    if (!mounted) return;
+    setState(() {
+      _existing = item;
+      _checking = false;
+    });
+  }
+
+  String get _fileName {
+    final String safe = widget.material.name
+        .replaceAll(RegExp(r'[^A-Za-z0-9 _\-]'), '')
+        .trim()
+        .replaceAll(RegExp(r'\s+'), '_');
+    final String base = safe.isEmpty ? 'khudkibook_material' : safe;
+    return base.toLowerCase().endsWith('.pdf') ? base : '$base.pdf';
   }
 
   Future<void> _download() async {
-    setState(() {
-      _isDownloading = true;
-      _progress = 0;
-    });
-
-    final fileName = '${widget.material.name}_${widget.material.type}.pdf';
-
-    final item = await _downloadService.downloadFile(
-      url: widget.material.downloadUrl,
-      fileName: fileName,
-      onProgress: (progress) {
-        if (mounted) setState(() => _progress = progress);
-      },
-    );
-
-    if (!mounted) return;
-    setState(() => _isDownloading = false);
-
-    if (item != null) {
-      setState(() => _isDownloaded = true);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: 'Downloaded: ${item.name}'.text.white.make(),
-          backgroundColor: Colors.green.shade600,
-          action: SnackBarAction(
-            label: 'Open',
-            textColor: Colors.white,
-            onPressed: () => _open(item),
-          ),
-        ),
-      );
-      _adService.showInterstitialAd();
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Download failed or not available'),
-          backgroundColor: Colors.red,
-        ),
-      );
-    }
-  }
-
-  Future<void> _open([DownloadItem? item]) async {
-    final target = item ??
-        await _downloadService
-            .getDownloadedItem(widget.material.downloadUrl);
-    if (target == null || !mounted) return;
-    final path = await _downloadService.getLocalPath(target);
-    if (!mounted) return;
-    if (path == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('File not found on this device'),
-          backgroundColor: Colors.red,
-        ),
+    if (widget.material.downloadUrl.isEmpty) {
+      showAppSnack(
+        context,
+        'This material has no file attached yet.',
+        icon: Icons.error_outline_rounded,
+        accent: AppColors.danger,
       );
       return;
     }
-    // Content stays inside the app - no third-party viewer.
-    Navigator.push(
+    setState(() {
+      _downloading = true;
+      _progress = 0;
+    });
+    final DownloadItem? item = await _downloadService.downloadFile(
+      url: widget.material.downloadUrl,
+      fileName: _fileName,
+      onProgress: (double value) {
+        if (mounted) setState(() => _progress = value);
+      },
+    );
+    if (!mounted) return;
+    setState(() {
+      _downloading = false;
+      _existing = item;
+    });
+    if (item == null) {
+      showAppSnack(
+        context,
+        'Download failed. Check your connection and try again.',
+        icon: Icons.cloud_off_rounded,
+        accent: AppColors.danger,
+      );
+      return;
+    }
+    showAppSnack(
       context,
-      MaterialPageRoute(
+      'Saved to your library',
+      icon: Icons.check_circle_outline_rounded,
+      accent: AppColors.success,
+      action: SnackBarAction(label: 'Read', onPressed: _read),
+    );
+  }
+
+  Future<void> _read() async {
+    final DownloadItem? item = _existing;
+    if (item == null) return;
+    final String? path = await _downloadService.getLocalPath(item);
+    if (!mounted) return;
+    if (path == null) {
+      setState(() => _existing = null);
+      showAppSnack(
+        context,
+        'That file is gone from this device. Download it again.',
+        icon: Icons.error_outline_rounded,
+        accent: AppColors.danger,
+      );
+      return;
+    }
+    _adService.showInterstitialAd();
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
         builder: (_) => PdfReaderScreen(
-          title: target.name,
+          title: widget.material.name,
           filePath: path,
         ),
       ),
     );
   }
 
-  Future<void> _viewOnline() async {
-    _adService.showInterstitialAd();
-    if (mounted) {
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => BookViewerScreen(material: widget.material),
-        ),
-      );
-    }
+  Future<void> _remove() async {
+    final DownloadItem? item = _existing;
+    if (item == null) return;
+    final bool confirmed = await showConfirmSheet(
+          context,
+          title: 'Remove offline copy?',
+          message: 'You can download it again whenever you need it.',
+          confirmLabel: 'Remove',
+        ) ??
+        false;
+    if (!confirmed) return;
+    await _downloadService.deleteFile(item);
+    if (!mounted) return;
+    setState(() => _existing = null);
+    showAppSnack(context, 'Offline copy removed');
   }
 
-  Future<void> _shareApp() async {
-    await shareApp();
+  Future<void> _share() async {
+    final String url = widget.material.viewUrl.isNotEmpty
+        ? widget.material.viewUrl
+        : widget.material.downloadUrl;
+    await SharePlus.instance.share(
+      ShareParams(
+        title: 'Share book: ${widget.material.name}',
+        text: '${widget.material.name}\n$url\n\nShared from Khudkibook',
+        subject: widget.material.name,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final m = widget.material;
+    final BookMaterial m = widget.material;
+    final Color accent = AppColors.forType(m.type);
+    final bool hasFile = _existing != null;
 
     return Scaffold(
       appBar: AppBar(
-        elevation: 0,
-        title: m.name.text.bold.color(context.primaryColor).xl2.make(),
-        actions: [
+        title: Text(_typeLabel(m.type)),
+        actions: <Widget>[
           IconButton(
-            icon: const Icon(Icons.share),
-            tooltip: 'Share Khudkibook',
-            onPressed: _shareApp,
+            tooltip: 'Share',
+            icon: const Icon(Icons.ios_share_rounded),
+            onPressed: _share,
           ),
         ],
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _buildHeader(context, m),
-            const SizedBox(height: 20),
-            m.name.text.xl3.bold.center.color(context.primaryColor).make(),
-            const SizedBox(height: 6),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: _typeColor(m.type).withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    m.type,
-                    style: TextStyle(
-                      color: _typeColor(m.type),
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.lg,
+          AppSpacing.lg,
+          AppSpacing.lg,
+          140,
+        ),
+        children: <Widget>[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              SizedBox(
+                width: 96,
+                height: 128,
+                child: ClipRRect(
+                  borderRadius: AppRadius.all(AppRadius.md),
+                  child: m.imageUrl.isNotEmpty
+                      ? CachedNetworkImage(
+                          imageUrl: m.imageUrl,
+                          fit: BoxFit.cover,
+                          placeholder: (_, __) => GradientCover(
+                            seed: m.subject,
+                            icon: m.typeIconData,
+                          ),
+                          errorWidget: (_, __, ___) => GradientCover(
+                            seed: m.subject,
+                            icon: m.typeIconData,
+                          ),
+                        )
+                      : GradientCover(
+                          seed: m.subject,
+                          icon: m.typeIconData,
+                        ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
+              ),
+              const SizedBox(width: AppSpacing.lg),
+              Expanded(
                 child: Column(
-                  children: [
-                    _InfoRow(
-                        icon: Icons.business,
-                        label: 'Branch',
-                        value: m.branch),
-                    _InfoRow(
-                        icon: Icons.format_list_numbered,
-                        label: 'Semester',
-                        value: m.semester),
-                    _InfoRow(
-                        icon: Icons.school,
-                        label: 'Subject',
-                        value: m.subject),
-                    _InfoRow(
-                        icon: Icons.category,
-                        label: 'Type',
-                        value: m.type,
-                        isLast: true),
-                    if (m.size.isNotEmpty)
-                      _InfoRow(
-                          icon: Icons.data_usage,
-                          label: 'Size',
-                          value: m.size,
-                          isLast: true),
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(m.name, style: context.tt.headlineSmall),
+                    const SizedBox(height: AppSpacing.sm),
+                    Text(
+                      m.subject,
+                      style: context.tt.bodyMedium!
+                          .copyWith(color: context.muted),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    Wrap(
+                      spacing: AppSpacing.sm,
+                      runSpacing: AppSpacing.sm,
+                      children: <Widget>[
+                        AppPill(
+                          label: _typeLabel(m.type),
+                          icon: m.typeIconData,
+                          color: accent,
+                        ),
+                        if (m.semester.isNotEmpty)
+                          AppPill(
+                            label: 'Sem ${m.semester}',
+                            color: AppColors.info,
+                          ),
+                        if (hasFile)
+                          const AppPill(
+                            label: 'Offline',
+                            icon: Icons.offline_pin_outlined,
+                            color: AppColors.success,
+                          ),
+                      ],
+                    ),
                   ],
                 ),
               ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xl),
+          if (m.description.isNotEmpty) ...<Widget>[
+            AppCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text('About', style: context.tt.titleSmall),
+                  const SizedBox(height: AppSpacing.sm),
+                  Text(m.description, style: context.tt.bodyMedium),
+                ],
+              ),
             ),
-            if (m.description.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              'Description'.text.bold.color(context.primaryColor).xl2.make(),
-              const SizedBox(height: 8),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: m.description.text.color(context.primaryColor).make(),
-                ),
-              ),
-            ],
-            const SizedBox(height: 24),
-            if (_isDownloading) ...[
-              ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: LinearProgressIndicator(
-                  value: _progress,
-                  minHeight: 8,
-                  backgroundColor: context.isDarkMode
-                      ? Colors.white.withValues(alpha: 0.1)
-                      : Colors.black.withValues(alpha: 0.06),
-                ),
-              ),
-              const SizedBox(height: 8),
-              'Downloading... ${(_progress * 100).toStringAsFixed(0)}%'
-                  .text
-                  .center
-                  .color(context.primaryColor)
-                  .make(),
-              const SizedBox(height: 16),
-            ],
-            if (_isDownloaded)
-              ElevatedButton.icon(
-                onPressed: _isDownloading ? null : _open,
-                icon: const Icon(Icons.download_done),
-                label: const Text('Open Downloaded File'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.green.shade600,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                ),
-              )
-            else
-              ElevatedButton.icon(
-                onPressed: _isDownloading ? null : _download,
-                icon: _isDownloading
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: Colors.white),
-                      )
-                    : const Icon(Icons.download),
-                label: Text(_isDownloading
-                    ? 'Downloading...'
-                    : 'Download (In-App)'),
-              ),
-            if (m.viewUrl.isNotEmpty && m.viewUrl != '0') ...[
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: _viewOnline,
-                icon: const Icon(Icons.remove_red_eye),
-                label: const Text('View Online'),
-              ),
-            ],
-            const SizedBox(height: 16),
-            TextButton.icon(
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const DownloadsScreen()),
-              ),
-              icon: const Icon(Icons.folder),
-              label: 'My Downloads'.text.make(),
-            ),
+            const SizedBox(height: AppSpacing.lg),
           ],
+          AppCard(
+            child: Column(
+              children: <Widget>[
+                _MetaRow(label: 'Branch', value: m.branch),
+                if (m.semester.isNotEmpty)
+                  _MetaRow(label: 'Semester', value: m.semester),
+                if (m.size.isNotEmpty) _MetaRow(label: 'Size', value: m.size),
+                _MetaRow(
+                  label: 'Availability',
+                  value: hasFile
+                      ? 'Saved on this device'
+                      : 'Needs a one-time download',
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          const AppInlineNotice(
+            message:
+                'Materials open in the built-in reader after a one-time '
+                'download, so they stay readable without internet.',
+            icon: Icons.wifi_off_rounded,
+          ),
+        ],
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: _checking
+              ? const SizedBox(
+                  height: AppTouch.minTarget,
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    if (_downloading) ...<Widget>[
+                      ClipRRect(
+                        borderRadius: AppRadius.all(AppRadius.pill),
+                        child: LinearProgressIndicator(
+                          value: _progress == 0 ? null : _progress,
+                          minHeight: 6,
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      Text(
+                        _progress == 0
+                            ? 'Starting download…'
+                            : 'Downloading ${(_progress * 100).round()}%',
+                        style: context.tt.labelMedium!
+                            .copyWith(color: context.muted),
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                    ],
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: _downloading
+                            ? null
+                            : hasFile
+                                ? _read
+                                : _download,
+                        icon: Icon(
+                          hasFile
+                              ? Icons.menu_book_rounded
+                              : Icons.download_rounded,
+                        ),
+                        label: Text(
+                          _downloading
+                              ? 'Downloading…'
+                              : hasFile
+                                  ? 'Read now'
+                                  : 'Download to read',
+                        ),
+                      ),
+                    ),
+                    if (hasFile && !_downloading)
+                      TextButton.icon(
+                        onPressed: _remove,
+                        icon: const Icon(Icons.delete_outline_rounded),
+                        label: const Text('Remove offline copy'),
+                      ),
+                  ],
+                ),
         ),
       ),
     );
   }
 
-  Widget _buildHeader(BuildContext context, BookMaterial m) {
-    if (m.imageUrl.isNotEmpty) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(18),
-        child: CachedNetworkImage(
-          imageUrl: m.imageUrl,
-          height: 200,
-          fit: BoxFit.cover,
-          placeholder: (_, __) => _gradientHeader(context, m),
-          errorWidget: (_, __, ___) => _gradientHeader(context, m),
-        ),
-      );
-    }
-    return _gradientHeader(context, m);
-  }
-
-  Widget _gradientHeader(BuildContext context, BookMaterial m) {
-    final List<Color> colors;
-    switch (m.type) {
-      case 'book':
-        colors = [Colors.blue.shade400, Colors.indigo.shade700];
-      case 'syllabus':
-        colors = [Colors.green.shade400, Colors.teal.shade700];
-      case 'paper':
-        colors = [Colors.orange.shade400, Colors.deepOrange.shade700];
-      case 'notes':
-        colors = [Colors.purple.shade400, Colors.deepPurple.shade700];
-      default:
-        colors = [Colors.teal.shade400, Colors.teal.shade700];
-    }
-
-    return Container(
-      height: 200,
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: colors,
-        ),
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: Center(
-        child: Icon(m.typeIconData, color: Colors.white, size: 72),
-      ),
-    );
-  }
-
-  Color _typeColor(String type) {
+  static String _typeLabel(String type) {
     switch (type) {
       case 'book':
-        return Colors.blue.shade600;
+        return 'Book';
       case 'syllabus':
-        return Colors.green.shade600;
+        return 'Syllabus';
       case 'paper':
-        return Colors.orange.shade700;
+        return 'Question paper';
       case 'notes':
-        return Colors.purple.shade600;
+        return 'Notes';
       default:
-        return Colors.teal.shade600;
+        return 'Material';
     }
   }
 }
 
-class _InfoRow extends StatelessWidget {
-  final IconData icon;
+class _MetaRow extends StatelessWidget {
   final String label;
   final String value;
-  final bool isLast;
 
-  const _InfoRow({
-    required this.icon,
-    required this.label,
-    required this.value,
-    this.isLast = false,
-  });
+  const _MetaRow({required this.label, required this.value});
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: EdgeInsets.only(bottom: isLast ? 0 : 12),
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
       child: Row(
-        children: [
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: context.isDarkMode
-                  ? Colors.orange.withValues(alpha: 0.15)
-                  : Colors.orange.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(icon, color: Colors.orange.shade600, size: 18),
-          ),
-          const SizedBox(width: 12),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
           SizedBox(
-            width: 90,
-            child: label.text.bold.color(context.primaryColor).make(),
+            width: 108,
+            child: Text(
+              label,
+              style: context.tt.labelMedium!.copyWith(color: context.muted),
+            ),
           ),
           Expanded(
-            child: value.text.color(context.primaryColor).make(),
+            child: Text(value, style: context.tt.bodyMedium),
           ),
         ],
       ),

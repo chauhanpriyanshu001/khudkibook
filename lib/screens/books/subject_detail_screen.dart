@@ -1,510 +1,415 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import 'package:khudkibook/models/book_model.dart';
 import 'package:khudkibook/models/subject_model.dart';
 import 'package:khudkibook/screens/books/book_detail_screen.dart';
-import 'package:khudkibook/services/share_service.dart';
+import 'package:khudkibook/state/app_state.dart';
+import 'package:khudkibook/theme/app_colors.dart';
+import 'package:khudkibook/theme/app_dimens.dart';
+import 'package:khudkibook/theme/context_ext.dart';
+import 'package:khudkibook/widgets/empty_state.dart';
+import 'package:khudkibook/widgets/ui.dart';
 
-/// Subject page that mirrors khudkibook.in: shows the subject's badges and
-/// cover, then its "English Book & Chapters", "Syllabus", "Gujarati Books"
-/// and "GTU Previous Year Papers" sections, followed by web-style navigation
-/// to the other subjects of the same semester and the other semesters.
-class SubjectDetailScreen extends StatelessWidget {
+/// Everything for one subject, grouped by material type.
+///
+/// Before: one long scroll mixing books, Gujarati books, papers and syllabus,
+/// so finding "last year's paper" meant scanning the whole page.
+/// After: a sticky, collapsing header with the cover and a tab bar per
+/// material type — chunking + progressive disclosure. A save (pin) action
+/// lives in the header, and switching subject or semester never needs a trip
+/// back to Home.
+class SubjectDetailScreen extends StatefulWidget {
   final Subject subject;
   final List<Subject> semesterSubjects;
   final List<String> availableSemesters;
   final ValueChanged<String>? onSemesterSelected;
+  final int initialTab;
 
   const SubjectDetailScreen({
     super.key,
     required this.subject,
-    required this.semesterSubjects,
-    this.availableSemesters = const [],
+    this.semesterSubjects = const <Subject>[],
+    this.availableSemesters = const <String>[],
     this.onSemesterSelected,
+    this.initialTab = 0,
   });
 
-  List<Subject> get _moreSubjects =>
-      semesterSubjects.where((s) => s.id != subject.id).toList();
+  @override
+  State<SubjectDetailScreen> createState() => _SubjectDetailScreenState();
+}
+
+class _SubjectDetailScreenState extends State<SubjectDetailScreen> {
+  late Subject _subject = widget.subject;
+
+  List<_MaterialGroup> get _groups {
+    final List<_MaterialGroup> groups = <_MaterialGroup>[];
+    if (_subject.hasBooks) {
+      groups.add(_MaterialGroup(
+        label: 'Books',
+        type: 'book',
+        items: _subject.books,
+      ));
+    }
+    if (_subject.hasSyllabus) {
+      groups.add(_MaterialGroup(
+        label: 'Syllabus',
+        type: 'syllabus',
+        items: <SubjectItem>[_subject.syllabus!],
+      ));
+    }
+    if (_subject.hasPapers) {
+      groups.add(_MaterialGroup(
+        label: 'Papers',
+        type: 'paper',
+        items: _subject.papers,
+      ));
+    }
+    if (_subject.hasGujaratiBooks) {
+      groups.add(_MaterialGroup(
+        label: 'Gujarati',
+        type: 'book',
+        items: _subject.gujaratiBooks,
+      ));
+    }
+    return groups;
+  }
+
+  void _openMaterial(SubjectItem item, String type) {
+    final BookMaterial material = _subject.toMaterial(item, type);
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => BookDetailScreen(material: material),
+      ),
+    );
+  }
+
+  Future<void> _toggleSaved() async {
+    final AppState state = context.read<AppState>();
+    final bool saved = await state.toggleSaved(
+      SavedSubject(
+        id: _subject.id,
+        name: _subject.name,
+        code: _subject.code,
+        semester: _subject.semester,
+        branchName: _subject.branchName,
+        imageUrl: _subject.imageUrl,
+      ),
+    );
+    if (!mounted) return;
+    showAppSnack(
+      context,
+      saved ? 'Pinned to your home screen' : 'Removed from saved',
+      icon: saved ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+    );
+  }
+
+  Future<void> _pickSubject() async {
+    if (widget.semesterSubjects.length < 2) return;
+    final Subject? picked = await showModalBottomSheet<Subject>(
+      context: context,
+      isScrollControlled: true,
+      builder: (BuildContext context) {
+        return SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.only(bottom: AppSpacing.lg),
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.all(AppSpacing.lg),
+                child: Text('Switch subject', style: context.tt.titleMedium),
+              ),
+              ...widget.semesterSubjects.map(
+                (Subject s) => ListTile(
+                  leading: GradientCover(
+                    seed: s.name,
+                    size: 40,
+                    radius: AppRadius.sm,
+                  ),
+                  title: Text(s.name, style: context.tt.titleSmall),
+                  subtitle: s.code.isEmpty ? null : Text(s.code),
+                  trailing: s.id == _subject.id
+                      ? Icon(Icons.check_rounded, color: context.cs.primary)
+                      : null,
+                  onTap: () => Navigator.pop(context, s),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (picked != null && mounted) {
+      setState(() => _subject = picked);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final primary = Theme.of(context).colorScheme.primary;
-    return Scaffold(
-      appBar: AppBar(
-        elevation: 0,
-        title: Text(
-          subject.name,
-          style: TextStyle(color: primary, fontWeight: FontWeight.bold),
+    final List<_MaterialGroup> groups = _groups;
+    final AppState state = context.watch<AppState>();
+    final bool isSaved = state.isSaved(_subject.id);
+
+    if (groups.isEmpty) {
+      return Scaffold(
+        appBar: AppBar(title: Text(_subject.name)),
+        body: AppEmptyState(
+          icon: Icons.inbox_outlined,
+          title: 'No materials for this subject yet',
+          subtitle:
+              'Nothing has been published for ${_subject.name}. Try another '
+              'subject from this semester.',
+          actionLabel: widget.semesterSubjects.length > 1
+              ? 'Choose another subject'
+              : null,
+          actionIcon: Icons.swap_horiz_rounded,
+          onAction:
+              widget.semesterSubjects.length > 1 ? _pickSubject : null,
         ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.share),
-            tooltip: 'Share Khudkibook',
-            onPressed: () => shareApp(),
-          ),
-        ],
-      ),
-      body: RefreshIndicator(
-        color: Colors.orange.shade600,
-        onRefresh: () async {},
-        child: SingleChildScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _SectionTitle(
-                text: '${subject.branchName} › Semester ${subject.semester}',
-                small: true,
-                color: primary,
-              ),
-              const SizedBox(height: 6),
-              Text(
-                subject.name,
-                style: const TextStyle(
-                  fontSize: 28,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const SizedBox(height: 12),
-              _Badges(subject: subject),
-              const SizedBox(height: 10),
-              Text(
-                'Get the full GTU study material, English & Gujarati textbook '
-                'PDFs, syllabus curriculum, and solved previous year question '
-                'papers.',
-                style: TextStyle(
-                  fontSize: 13,
-                  color: primary.withValues(alpha: 0.7),
-                ),
-              ),
-              const SizedBox(height: 16),
-              if (subject.imageUrl.isNotEmpty) _SubjectCover(subject: subject),
-              const SizedBox(height: 20),
-              _SectionTitle(text: 'English Book & Chapters', color: primary),
-              if (subject.hasBooks)
-                ...subject.books.map(
-                  (item) => _MaterialTile(
-                    subject: subject,
-                    item: item,
-                    type: 'book',
-                  ),
-                )
-              else
-                const _ComingSoon(),
-              if (subject.hasSyllabus) ...[
-                const SizedBox(height: 20),
-                _SectionTitle(text: 'Syllabus Curriculum', color: primary),
-                _MaterialTile(
-                  subject: subject,
-                  item: subject.syllabus!,
-                  type: 'syllabus',
-                ),
-              ],
-              if (subject.hasGujaratiBooks) ...[
-                const SizedBox(height: 20),
-                _SectionTitle(text: 'Gujarati Books', color: primary),
-                ...subject.gujaratiBooks.map(
-                  (item) => _MaterialTile(
-                    subject: subject,
-                    item: item,
-                    type: 'book',
-                  ),
-                ),
-              ],
-              const SizedBox(height: 20),
-              _SectionTitle(text: 'GTU Previous Year Papers', color: primary),
-              if (subject.hasPapers)
-                ...subject.papers.map(
-                  (item) => _MaterialTile(
-                    subject: subject,
-                    item: item,
-                    type: 'paper',
-                  ),
-                )
-              else
-                const _ComingSoon(),
-              if (_moreSubjects.isNotEmpty) ...[
-                const SizedBox(height: 24),
-                _SectionTitle(
-                  text: 'More Subjects in Semester ${subject.semester}',
-                  color: primary,
-                ),
-                const SizedBox(height: 8),
-                ..._moreSubjects.map(
-                  (s) => _SubjectTile(
-                    subject: s,
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => SubjectDetailScreen(
-                          subject: s,
-                          semesterSubjects: semesterSubjects,
-                          availableSemesters: availableSemesters,
-                          onSemesterSelected: onSemesterSelected,
-                        ),
-                      ),
+      );
+    }
+
+    final int initialIndex =
+        widget.initialTab < groups.length ? widget.initialTab : 0;
+
+    return DefaultTabController(
+      length: groups.length,
+      initialIndex: initialIndex,
+      child: Scaffold(
+        body: NestedScrollView(
+          headerSliverBuilder: (BuildContext context, bool innerScrolled) {
+            return <Widget>[
+              SliverAppBar(
+                pinned: true,
+                expandedHeight: 230,
+                title: innerScrolled
+                    ? Text(
+                        _subject.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      )
+                    : null,
+                actions: <Widget>[
+                  IconButton(
+                    tooltip: isSaved ? 'Unpin subject' : 'Pin to home',
+                    icon: Icon(
+                      isSaved
+                          ? Icons.push_pin_rounded
+                          : Icons.push_pin_outlined,
                     ),
+                    onPressed: _toggleSaved,
                   ),
+                  if (widget.semesterSubjects.length > 1)
+                    IconButton(
+                      tooltip: 'Switch subject',
+                      icon: const Icon(Icons.swap_horiz_rounded),
+                      onPressed: _pickSubject,
+                    ),
+                ],
+                flexibleSpace: FlexibleSpaceBar(
+                  background: _SubjectHeader(subject: _subject),
                 ),
-              ],
-              if (availableSemesters.isNotEmpty) ...[
-                const SizedBox(height: 24),
-                _SectionTitle(
-                  text: 'Explore Other Semesters (${subject.branchName})',
-                  color: primary,
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: availableSemesters
+                bottom: TabBar(
+                  isScrollable: groups.length > 3,
+                  tabAlignment:
+                      groups.length > 3 ? TabAlignment.start : TabAlignment.fill,
+                  labelColor: context.cs.primary,
+                  unselectedLabelColor: context.muted,
+                  indicatorColor: context.cs.primary,
+                  indicatorSize: TabBarIndicatorSize.label,
+                  labelStyle: context.tt.labelLarge,
+                  tabs: groups
                       .map(
-                        (sem) => ChoiceChip(
-                          label: Text('Semester $sem'),
-                          selected: sem == subject.semester,
-                          onSelected: (_) {
-                            if (sem == subject.semester) return;
-                            onSemesterSelected?.call(sem);
-                            Navigator.of(context).pop();
-                          },
+                        (_MaterialGroup g) => Tab(
+                          text: '${g.label} (${g.items.length})',
                         ),
                       )
                       .toList(),
                 ),
+              ),
+            ];
+          },
+          body: TabBarView(
+            children: groups
+                .map(
+                  (_MaterialGroup g) => ListView.separated(
+                    padding: const EdgeInsets.all(AppSpacing.lg),
+                    itemCount: g.items.length,
+                    separatorBuilder: (_, __) =>
+                        const SizedBox(height: AppSpacing.md),
+                    itemBuilder: (BuildContext context, int index) {
+                      final SubjectItem item = g.items[index];
+                      return _MaterialTile(
+                        label: item.label,
+                        type: g.type,
+                        onTap: () => _openMaterial(item, g.type),
+                      );
+                    },
+                  ),
+                )
+                .toList(),
+          ),
+        ),
+        bottomNavigationBar: widget.availableSemesters.length > 1 &&
+                widget.onSemesterSelected != null
+            ? SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: AppSpacing.md,
+                  ),
+                  child: SemesterSelector(
+                    semesters: widget.availableSemesters,
+                    selected: _subject.semester,
+                    onSelected: (String sem) {
+                      widget.onSemesterSelected!(sem);
+                      Navigator.pop(context);
+                    },
+                  ),
+                ),
+              )
+            : null,
+      ),
+    );
+  }
+}
+
+class _MaterialGroup {
+  final String label;
+  final String type;
+  final List<SubjectItem> items;
+
+  const _MaterialGroup({
+    required this.label,
+    required this.type,
+    required this.items,
+  });
+}
+
+class _SubjectHeader extends StatelessWidget {
+  final Subject subject;
+
+  const _SubjectHeader({required this.subject});
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        if (subject.imageUrl.isNotEmpty)
+          CachedNetworkImage(
+            imageUrl: subject.imageUrl,
+            fit: BoxFit.cover,
+            placeholder: (_, __) =>
+                GradientCover(seed: subject.name, radius: 0),
+            errorWidget: (_, __, ___) =>
+                GradientCover(seed: subject.name, radius: 0),
+          )
+        else
+          GradientCover(seed: subject.name, radius: 0),
+        // Scrim keeps the title legible over any cover art (contrast).
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: <Color>[
+                Colors.black.withValues(alpha: 0.15),
+                Colors.black.withValues(alpha: 0.75),
               ],
-              const SizedBox(height: 24),
+            ),
+          ),
+          child: const SizedBox.expand(),
+        ),
+        Positioned(
+          left: AppSpacing.lg,
+          right: AppSpacing.lg,
+          bottom: AppSpacing.xl,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                subject.name,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: context.tt.headlineSmall!.copyWith(
+                  color: Colors.white,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              Wrap(
+                spacing: AppSpacing.sm,
+                runSpacing: AppSpacing.sm,
+                children: <Widget>[
+                  AppPill(
+                    label: 'Sem ${subject.semester}',
+                    color: Colors.white24,
+                    filled: true,
+                  ),
+                  if (subject.code.isNotEmpty)
+                    AppPill(
+                      label: subject.code,
+                      color: Colors.white24,
+                      filled: true,
+                    ),
+                  if (subject.credit.isNotEmpty)
+                    AppPill(
+                      label: '${subject.credit} credits',
+                      color: Colors.white24,
+                      filled: true,
+                    ),
+                ],
+              ),
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _SectionTitle extends StatelessWidget {
-  final String text;
-  final bool small;
-  final Color color;
-
-  const _SectionTitle({
-    required this.text,
-    required this.color,
-    this.small = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Text(
-      text,
-      style: TextStyle(
-        fontSize: small ? 13 : 17,
-        fontWeight: small ? FontWeight.w500 : FontWeight.bold,
-        color: small ? color.withValues(alpha: 0.65) : color,
-      ),
-    );
-  }
-}
-
-class _Badges extends StatelessWidget {
-  final Subject subject;
-
-  const _Badges({required this.subject});
-
-  @override
-  Widget build(BuildContext context) {
-    final entries = <String, String>{
-      'Code': subject.code,
-      'Credits': subject.credit,
-      'Semester': subject.semester,
-      'Branch': subject.branchName,
-    };
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: entries.entries
-          .where((e) => e.value.isNotEmpty)
-          .map(
-            (e) => Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                border: Border.all(color: Colors.orange.shade400),
-                color: Colors.orange.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Text(
-                '${e.key}: ${e.value}',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.orange.shade800,
-                ),
-              ),
-            ),
-          )
-          .toList(),
-    );
-  }
-}
-
-class _SubjectCover extends StatelessWidget {
-  final Subject subject;
-
-  const _SubjectCover({required this.subject});
-
-  @override
-  Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(18),
-      child: CachedNetworkImage(
-        imageUrl: subject.imageUrl,
-        height: 220,
-        width: double.infinity,
-        fit: BoxFit.cover,
-        placeholder: (_, __) => _gradientCover(context),
-        errorWidget: (_, __, ___) => _gradientCover(context),
-      ),
-    );
-  }
-
-  Widget _gradientCover(BuildContext context) {
-    return Container(
-      height: 220,
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Colors.orange, Colors.deepOrange],
-        ),
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: const Center(
-        child: Icon(Icons.auto_stories, color: Colors.white, size: 72),
-      ),
+      ],
     );
   }
 }
 
 class _MaterialTile extends StatelessWidget {
-  final Subject subject;
-  final SubjectItem item;
+  final String label;
   final String type;
+  final VoidCallback onTap;
 
   const _MaterialTile({
-    required this.subject,
-    required this.item,
+    required this.label,
     required this.type,
+    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final primary = Theme.of(context).colorScheme.primary;
-    final color = _typeColor();
-    return Card(
-      elevation: 1,
-      margin: const EdgeInsets.only(bottom: 10),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: () => Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => BookDetailScreen(
-              material: subject.toMaterial(item, type),
+    final Color color = AppColors.forType(type);
+    return AppCard(
+      onTap: onTap,
+      padding: const EdgeInsets.all(AppSpacing.lg),
+      child: Row(
+        children: <Widget>[
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.14),
+              borderRadius: AppRadius.all(AppRadius.sm),
+            ),
+            child: Icon(AppColors.iconForType(type), color: color, size: 22),
+          ),
+          const SizedBox(width: AppSpacing.lg),
+          Expanded(
+            child: Text(
+              label,
+              style: context.tt.titleSmall,
             ),
           ),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Row(
-            children: [
-              Container(
-                width: 46,
-                height: 46,
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(_typeIcon(), color: color, size: 24),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      item.label,
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 15,
-                        color: primary,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${subject.name} • Semester ${subject.semester}',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: primary.withValues(alpha: 0.65),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Icon(
-                Icons.download_outlined,
-                color: primary.withValues(alpha: 0.5),
-              ),
-            ],
+          Icon(
+            Icons.chevron_right_rounded,
+            color: context.muted,
           ),
-        ),
+        ],
       ),
-    );
-  }
-
-  Color _typeColor() {
-    switch (type) {
-      case 'syllabus':
-        return Colors.green.shade600;
-      case 'paper':
-        return Colors.orange.shade700;
-      default:
-        return Colors.blue.shade600;
-    }
-  }
-
-  IconData _typeIcon() {
-    switch (type) {
-      case 'syllabus':
-        return Icons.assignment_rounded;
-      case 'paper':
-        return Icons.edit_note_rounded;
-      default:
-        return Icons.menu_book_rounded;
-    }
-  }
-}
-
-class _ComingSoon extends StatelessWidget {
-  const _ComingSoon();
-
-  @override
-  Widget build(BuildContext context) {
-    final primary = Theme.of(context).colorScheme.primary;
-    return Card(
-      elevation: 1,
-      margin: const EdgeInsets.only(bottom: 10),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Row(
-          children: [
-            Container(
-              width: 46,
-              height: 46,
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.06),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(
-                Icons.schedule,
-                color: primary.withValues(alpha: 0.5),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Coming Soon',
-                    style: TextStyle(fontWeight: FontWeight.bold, color: primary),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'We are working hard to add this material. Stay tuned for updates!',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: primary.withValues(alpha: 0.6),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SubjectTile extends StatelessWidget {
-  final Subject subject;
-  final VoidCallback onTap;
-
-  const _SubjectTile({required this.subject, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final primary = Theme.of(context).colorScheme.primary;
-    return Card(
-      elevation: 1,
-      margin: const EdgeInsets.only(bottom: 10),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(10),
-          child: Row(
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: subject.imageUrl.isNotEmpty
-                    ? CachedNetworkImage(
-                        imageUrl: subject.imageUrl,
-                        width: 52,
-                        height: 52,
-                        fit: BoxFit.cover,
-                        errorWidget: (_, __, ___) => _smallFallback(),
-                        placeholder: (_, __) => _smallFallback(),
-                      )
-                    : _smallFallback(),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      subject.name,
-                      style:
-                          TextStyle(fontWeight: FontWeight.bold, color: primary),
-                    ),
-                    if (subject.code.isNotEmpty)
-                      Text(
-                        'Code: ${subject.code}',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: primary.withValues(alpha: 0.6),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              Icon(
-                Icons.chevron_right,
-                color: primary.withValues(alpha: 0.5),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _smallFallback() {
-    return Container(
-      width: 52,
-      height: 52,
-      color: Colors.orange.shade100,
-      child: const Icon(Icons.menu_book, color: Colors.orange),
     );
   }
 }
