@@ -1,34 +1,86 @@
 {
   "project_info": {
-    "project_number": "588851291104",
-    "project_id": "khudkibook-cb820",
-    "storage_bucket": "khudkibook-cb820.appspot.com"
+    "project_number": "245535789373",
+    "firebase_url": "https://khudkibook-default-rtdb.firebaseio.com",
+    "project_id": "khudkibook",
+    "storage_bucket": "khudkibook.appspot.com"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:588851291104:android:8b86c7f607f4e17c62c185",
+        "mobilesdk_app_id": "1:245535789373:android:2ee512be77409f540a3554",
         "android_client_info": {
-          "package_name": "com.example.khudkibook"
+          "package_name": "app.web.khudkibookadmin"
         }
       },
       "oauth_client": [
         {
-          "client_id": "588851291104-fembi4daspk1c2jnnan2ilk1l3jgebn2.apps.googleusercontent.com",
+          "client_id": "245535789373-kehts5cc1js2213pu1ui3ld3424g5fua.apps.googleusercontent.com",
           "client_type": 3
         }
       ],
       "api_key": [
         {
-          "current_key": "AIzaSyAvxQELLPxndMxB1ZkjNpLe9VMIVJt4DBk"
+          "current_key": "AIzaSyAOxS6mv7Trneb2rODFXWYwsLE5SIY9tbA"
         }
       ],
       "services": {
         "appinvite_service": {
           "other_platform_oauth_client": [
             {
-              "client_id": "588851291104-fembi4daspk1c2jnnan2ilk1l3jgebn2.apps.googleusercontent.com",
+              "client_id": "245535789373-kehts5cc1js2213pu1ui3ld3424g5fua.apps.googleusercontent.com",
               "client_type": 3
+            },
+            {
+              "client_id": "245535789373-ji4v0em9jjkrrsmir5vr2tvpv4mcpf9a.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "web.app.khudkibook"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:245535789373:android:c225b1d173abe21f0a3554",
+        "android_client_info": {
+          "package_name": "web.app.khudkibook"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "245535789373-4737rtc1t8d94crrf293ie3ch9lcf0k0.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "web.app.khudkibook",
+            "certificate_hash": "4030679f8fdb48f312038d37f7991acbf4f548da"
+          }
+        },
+        {
+          "client_id": "245535789373-kehts5cc1js2213pu1ui3ld3424g5fua.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAOxS6mv7Trneb2rODFXWYwsLE5SIY9tbA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "245535789373-kehts5cc1js2213pu1ui3ld3424g5fua.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "245535789373-ji4v0em9jjkrrsmir5vr2tvpv4mcpf9a.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "web.app.khudkibook"
+              }
             }
           ]
         }
