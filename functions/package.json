@@ -1,0 +1,13 @@
+{
+  "name": "khudkibook-moderation",
+  "description": "Deletes abusive chat messages that slipped past the app and the rules",
+  "private": true,
+  "main": "index.js",
+  "engines": {
+    "node": "22"
+  },
+  "dependencies": {
+    "firebase-admin": "^12.5.0",
+    "firebase-functions": "^5.1.1"
+  }
+}

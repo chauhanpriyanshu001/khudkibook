@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:provider/provider.dart';
 
@@ -11,8 +14,12 @@ import 'package:khudkibook/screens/auth/login_screen.dart';
 import 'package:khudkibook/screens/auth/register_screen.dart';
 import 'package:khudkibook/screens/home/home_screen.dart';
 import 'package:khudkibook/services/ad_service.dart';
+import 'package:khudkibook/services/catalog_update_service.dart';
+import 'package:khudkibook/services/download_controller.dart';
+import 'package:khudkibook/services/gtu_notification_service.dart';
 import 'package:khudkibook/state/app_state.dart';
 import 'package:khudkibook/theme/app_theme.dart';
+import 'package:khudkibook/utils/navigation.dart';
 import 'package:khudkibook/utils/routes.dart';
 
 // Kept for backwards compatibility with AuthGate / DropDownPage. New code
@@ -30,12 +37,58 @@ Future<void> main() async {
   } else {
     await Firebase.initializeApp();
   }
+  if (!kIsWeb) {
+    await GtuNotificationService.instance.initialize();
+    FirebaseAuth.instance.authStateChanges().listen((User? user) {
+      if (user != null) {
+        unawaited(GtuNotificationService.instance.registerToken(user.uid));
+      }
+    });
+  }
   await AdService().initialize();
+  await DownloadController.instance.initialize();
   runApp(const MyApp());
 }
 
-class MyApp extends StatelessWidget {
+class MyApp extends StatefulWidget {
   const MyApp({super.key});
+
+  @override
+  State<MyApp> createState() => _MyAppState();
+}
+
+class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
+  Timer? _catalogTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      GtuNotificationService.instance.flushPendingUrl();
+    });
+    _checkCatalog();
+    _catalogTimer = Timer.periodic(
+      CatalogUpdateService.periodicCheckInterval,
+      (_) => _checkCatalog(),
+    );
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _catalogTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _checkCatalog();
+  }
+
+  void _checkCatalog() {
+    unawaited(CatalogUpdateService.instance.checkAndUpdate());
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -47,6 +100,7 @@ class MyApp extends StatelessWidget {
       child: Consumer<ThemeModel>(
         builder: (BuildContext context, ThemeModel themeModel, Widget? child) {
           return MaterialApp(
+            navigatorKey: appNavigatorKey,
             title: 'Khudkibook',
             debugShowCheckedModeBanner: false,
             theme: AppTheme.light(),

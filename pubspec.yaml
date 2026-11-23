@@ -12,6 +12,7 @@ dependencies:
   firebase_auth: ^5.7.0
   firebase_auth_web: ^5.15.3
   firebase_core: ^3.15.2
+  firebase_messaging: ^15.2.10
   cloud_firestore: ^5.0.0
   firebase_storage: ^12.0.0
   flutter:
@@ -20,19 +21,23 @@ dependencies:
   flutter_native_splash: ^2.4.0
   google_fonts: ^6.2.1
   provider: ^6.0.3
-  shared_preferences: ^2.4.0
-  velocity_x: ^4.2.1
+  shared_preferences: ^2.5.6
+  shared_preferences_android: 2.4.28
+  url_launcher: ^6.3.2
   google_mobile_ads: ^7.0.0
   path_provider: ^2.1.5
-  pdfx: ^2.9.2
+  path_provider_android: 2.2.23
+  path: ^1.9.0
+  pdfx: ^2.11.0
   connectivity_plus: ^6.0.0
   cached_network_image: ^3.2.3
   flutter_cache_manager: ^3.3.0
-  shimmer: ^2.0.0
-  avatar_glow: ^2.0.2
   intl: ^0.19.0
   uuid: ^4.6.0
-  share_plus: ^12.0.2
+  file_picker: ^13.4.1
+  share_plus: ^13.3.1
+  flutter_local_notifications: 22.3.3
+  app_settings: ^9.0.1
 
 flutter_icons:
   android: true
@@ -57,3 +62,27 @@ flutter:
   uses-material-design: true
   assets:
     - assets/img/
+    - assets/fonts/
+    - assets/catalog/
+    - shorebird.yaml
+  fonts:
+    - family: Outfit
+      fonts:
+        - asset: assets/fonts/Outfit-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Outfit-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Outfit-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Outfit-Bold.ttf
+          weight: 700
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Inter-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Inter-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Inter-Bold.ttf
+          weight: 700
