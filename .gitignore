@@ -54,3 +54,9 @@ functions/node_modules/
 
 # Rules tests
 tool/rules-test/node_modules/
+
+# Local analysis / session / archive artifacts
+analyze.txt
+session-*.md
+*.tar.gz
+*.zip
