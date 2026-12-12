@@ -8,7 +8,9 @@ import 'package:khudkibook/services/share_service.dart';
 import 'package:khudkibook/state/app_state.dart';
 import 'package:khudkibook/theme/app_dimens.dart';
 import 'package:khudkibook/theme/context_ext.dart';
+import 'package:khudkibook/utils/routes.dart';
 import 'package:khudkibook/widgets/app_logo.dart';
+import 'package:khudkibook/widgets/app_icon.dart';
 
 /// Secondary navigation only.
 ///
@@ -43,8 +45,8 @@ class CustomDrawer extends StatelessWidget {
                   if (state.semester.isNotEmpty)
                     Text(
                       'Semester ${state.semester}',
-                      style: context.tt.bodySmall!
-                          .copyWith(color: context.muted),
+                      style:
+                          context.tt.bodySmall!.copyWith(color: context.muted),
                     ),
                 ],
               ),
@@ -66,20 +68,42 @@ class CustomDrawer extends StatelessWidget {
             SwitchListTile.adaptive(
               value: themeModel.isDark,
               onChanged: (bool value) => themeModel.isDark = value,
-              secondary: Icon(
-                themeModel.isDark
-                    ? Icons.dark_mode_rounded
-                    : Icons.light_mode_rounded,
+              secondary: AppIcon(
+                switch (themeModel.themeMode) {
+                  ThemeMode.dark => Icons.dark_mode_rounded,
+                  ThemeMode.light => Icons.light_mode_rounded,
+                  ThemeMode.system => Icons.brightness_auto_rounded,
+                },
                 color: context.muted,
               ),
               title: Text('Dark mode', style: context.tt.titleSmall),
               subtitle: Text(
-                themeModel.isDark ? 'On' : 'Off',
+                switch (themeModel.themeMode) {
+                  ThemeMode.dark => 'On',
+                  ThemeMode.light => 'Off',
+                  ThemeMode.system => 'System default',
+                },
                 style: context.tt.bodySmall!.copyWith(color: context.muted),
               ),
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: AppSpacing.xl,
               ),
+            ),
+            _DrawerItem(
+              icon: Icons.notifications_none_rounded,
+              label: 'Notifications',
+              onTap: () {
+                Navigator.pop(context);
+                Navigator.pushNamed(context, MyRoutes.notifications);
+              },
+            ),
+            _DrawerItem(
+              icon: Icons.policy_outlined,
+              label: 'Legal & policies',
+              onTap: () {
+                Navigator.pop(context);
+                Navigator.pushNamed(context, MyRoutes.legal);
+              },
             ),
             _DrawerItem(
               icon: Icons.ios_share_rounded,
@@ -132,9 +156,9 @@ class _DrawerItem extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.xl),
-      leading: Icon(icon, color: context.muted),
+      leading: AppIcon(icon, color: context.muted),
       title: Text(label, style: context.tt.titleSmall),
-      trailing: Icon(
+      trailing: AppIcon(
         Icons.chevron_right_rounded,
         color: context.muted,
         size: 20,

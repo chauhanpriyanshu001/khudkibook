@@ -1,0 +1,14 @@
+{
+  "name": "khudkibook-rules-test",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Rules tests for the Firestore and Storage rules of Khudkibook.",
+  "scripts": {
+    "firestore": "firebase emulators:exec --only firestore --project khudkibook \"node firestore_rules_test.js\"",
+    "storage": "firebase emulators:exec --only storage --project khudkibook \"node storage_rules_test.js\""
+  },
+  "dependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "firebase": "^13.1.0"
+  }
+}

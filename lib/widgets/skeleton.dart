@@ -1,7 +1,48 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import 'package:khudkibook/theme/app_dimens.dart';
-import 'package:khudkibook/widget/theme.dart';
+import 'package:khudkibook/theme/context_ext.dart';
+
+/// A single, shared shimmer clock for the whole app.
+///
+/// Every skeleton used to own an `AnimationController`. A subject grid with
+/// six placeholder tiles meant six tickers, six rebuilds and six chances to
+/// miss a frame. Now one ticker drives a [ValueNotifier] and every skeleton
+/// simply listens to it — and it only runs while at least one skeleton is
+/// actually on screen.
+class ShimmerClock {
+  ShimmerClock._();
+
+  static final ShimmerClock instance = ShimmerClock._();
+
+  /// 0 → 1 → 0 loop, shared by every skeleton.
+  final ValueNotifier<double> phase = ValueNotifier<double>(0);
+
+  Ticker? _ticker;
+  int _listeners = 0;
+
+  void _attach() {
+    _listeners += 1;
+    if (_listeners == 1) {
+      _ticker ??= Ticker(_onTick)..start();
+    }
+  }
+
+  void _detach() {
+    _listeners -= 1;
+    if (_listeners <= 0) {
+      _listeners = 0;
+      _ticker?.stop();
+    }
+  }
+
+  void _onTick(Duration elapsed) {
+    const int period = 1200;
+    final int ms = elapsed.inMilliseconds % period;
+    phase.value = ms / period;
+  }
+}
 
 /// Shimmering placeholder. Skeletons mirror the shape of the real content so
 /// the layout does not jump when data arrives.
@@ -21,41 +62,33 @@ class Skeleton extends StatefulWidget {
   State<Skeleton> createState() => _SkeletonState();
 }
 
-class _SkeletonState extends State<Skeleton>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1100),
-  )..repeat(reverse: true);
+class _SkeletonState extends State<Skeleton> {
+  @override
+  void initState() {
+    super.initState();
+    ShimmerClock.instance._attach();
+  }
 
   @override
   void dispose() {
-    _controller.dispose();
+    ShimmerClock.instance._detach();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final Color base = MyTheme.skeletonBase(context);
-    final Color highlight = MyTheme.skeletonHighlight(context);
+    final Color base = context.skeletonBase;
+    final Color highlight = context.skeletonHighlight;
 
     // Respect "reduce motion": show a static block instead of shimmering.
     if (MediaQuery.maybeOf(context)?.disableAnimations == true) {
-      return Container(
-        width: widget.width,
-        height: widget.height,
-        decoration: BoxDecoration(
-          color: base,
-          borderRadius: BorderRadius.circular(widget.borderRadius),
-        ),
-      );
+      return _block(base);
     }
 
     return ExcludeSemantics(
-      child: AnimatedBuilder(
-        animation: _controller,
-        builder: (BuildContext context, Widget? child) {
-          final double t = _controller.value;
+      child: ValueListenableBuilder<double>(
+        valueListenable: ShimmerClock.instance.phase,
+        builder: (BuildContext context, double t, Widget? child) {
           return Container(
             width: widget.width,
             height: widget.height,
@@ -77,6 +110,17 @@ class _SkeletonState extends State<Skeleton>
       ),
     );
   }
+
+  Widget _block(Color base) {
+    return Container(
+      width: widget.width,
+      height: widget.height,
+      decoration: BoxDecoration(
+        color: base,
+        borderRadius: BorderRadius.circular(widget.borderRadius),
+      ),
+    );
+  }
 }
 
 /// Row placeholder matching a material list tile.
@@ -89,9 +133,9 @@ class SkeletonMaterialCard extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: AppSpacing.md),
       padding: const EdgeInsets.all(AppSpacing.lg),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
+        color: context.cs.surface,
         borderRadius: AppRadius.all(AppRadius.lg),
-        border: Border.all(color: Theme.of(context).dividerColor),
+        border: Border.all(color: context.outlineSoft),
       ),
       child: const Row(
         children: <Widget>[
@@ -153,9 +197,9 @@ class SkeletonSubjectGrid extends StatelessWidget {
       itemBuilder: (BuildContext context, int index) {
         return Container(
           decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surface,
+            color: context.cs.surface,
             borderRadius: AppRadius.all(AppRadius.lg),
-            border: Border.all(color: Theme.of(context).dividerColor),
+            border: Border.all(color: context.outlineSoft),
           ),
           padding: const EdgeInsets.all(AppSpacing.md),
           child: const Column(

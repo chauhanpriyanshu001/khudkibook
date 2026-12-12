@@ -6,29 +6,55 @@ import 'package:khudkibook/models/catalog_models.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class CatalogService {
+  static final ValueNotifier<int> revision = ValueNotifier<int>(0);
   static const String defaultBranchesUrl = 'https://khudkibook.in/data/branches.json';
   static const String _cacheKey = 'khudkibook_catalog';
+  static const String _cacheSavedAtKey = 'khudkibook_catalog_saved_at';
+  static const Duration cacheTtl = Duration(days: 7);
 
-  final Dio _dio = Dio();
+  final Dio _dio;
   final String baseUrl;
   UniversityCatalog? _cached;
+  int _seenRevision = revision.value;
 
-  CatalogService({this.baseUrl = defaultBranchesUrl});
+  CatalogService({this.baseUrl = defaultBranchesUrl, Dio? dio})
+      : _dio = dio ?? Dio();
+
+  static Future<void> invalidate() async {
+    revision.value++;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_cacheKey);
+      await prefs.remove(_cacheSavedAtKey);
+    } catch (_) {
+      return;
+    }
+  }
 
   Future<UniversityCatalog> loadCatalog() async {
-    final inMemory = _cached;
-    if (inMemory != null) return inMemory;
-
-    final fromPrefs = await _loadFromPrefs();
-    if (fromPrefs != null) {
-      _cached = fromPrefs;
-      return fromPrefs;
+    final int currentRevision = revision.value;
+    final UniversityCatalog? inMemory = _cached;
+    if (inMemory != null && _seenRevision == currentRevision) {
+      return inMemory;
     }
 
-    final fromNetwork = await _loadFromNetwork();
-    _cached = fromNetwork;
-    await _saveToPrefs(fromNetwork);
-    return fromNetwork;
+    try {
+      final fromPrefs = await _loadFromPrefs();
+      if (fromPrefs != null) {
+        _cached = fromPrefs;
+        _seenRevision = currentRevision;
+        return fromPrefs;
+      }
+
+      final fromNetwork = await _loadFromNetwork();
+      _cached = fromNetwork;
+      _seenRevision = currentRevision;
+      await _saveToPrefs(fromNetwork);
+      return fromNetwork;
+    } catch (_) {
+      if (inMemory != null) return inMemory;
+      rethrow;
+    }
   }
 
   Future<UniversityCatalog?> _loadFromPrefs() async {
@@ -36,6 +62,9 @@ class CatalogService {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_cacheKey);
       if (raw == null || raw.isEmpty) return null;
+      final savedAt = prefs.getInt(_cacheSavedAtKey) ?? 0;
+      final age = DateTime.now().millisecondsSinceEpoch - savedAt;
+      if (savedAt <= 0 || age > cacheTtl.inMilliseconds) return null;
       final json = jsonDecode(raw) as Map<String, dynamic>;
       return UniversityCatalog.fromJson(json);
     } catch (e) {
@@ -48,6 +77,10 @@ class CatalogService {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_cacheKey, jsonEncode(_toJson(catalog)));
+      await prefs.setInt(
+        _cacheSavedAtKey,
+        DateTime.now().millisecondsSinceEpoch,
+      );
     } catch (e) {
       debugPrint('CatalogService: failed to write cache: $e');
     }

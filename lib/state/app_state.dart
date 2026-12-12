@@ -49,12 +49,15 @@ class AppState extends ChangeNotifier {
   static const String _savedKey = 'khudkibook_saved_subjects';
   static const String _semesterKey = 'khudkibook_active_semester';
   static const String _searchesKey = 'khudkibook_recent_searches';
+  static const String _rewardViewsKey = 'khudkibook_reward_view_credits';
+  static const int rewardViewsPerAd = 3;
 
   String _displayName = '';
   String _branch = '';
   String _branchSlug = '';
   String _semester = '';
   String _urlPrefix = '';
+  int _rewardViewsRemaining = 0;
 
   List<SavedSubject> _saved = <SavedSubject>[];
   List<String> _recentSearches = <String>[];
@@ -65,13 +68,17 @@ class AppState extends ChangeNotifier {
   String get branchSlug => _branchSlug;
   String get semester => _semester;
   String get urlPrefix => _urlPrefix;
+  int get rewardViewsRemaining => _rewardViewsRemaining;
   List<SavedSubject> get saved => List.unmodifiable(_saved);
   List<String> get recentSearches => List.unmodifiable(_recentSearches);
   bool get ready => _ready;
 
   /// First name only — friendlier in a greeting.
+  ///
+  /// Empty when the profile has no name yet, so the greeting can drop the
+  /// name instead of greeting a stranger as "there".
   String get firstName {
-    if (_displayName.trim().isEmpty) return 'there';
+    if (_displayName.trim().isEmpty) return '';
     return _displayName.trim().split(RegExp(r'\s+')).first;
   }
 
@@ -79,6 +86,7 @@ class AppState extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     _semester = prefs.getString(_semesterKey) ?? _semester;
     _recentSearches = prefs.getStringList(_searchesKey) ?? <String>[];
+    _rewardViewsRemaining = prefs.getInt(_rewardViewsKey) ?? 0;
     final raw = prefs.getString(_savedKey);
     if (raw != null && raw.isNotEmpty) {
       try {
@@ -117,7 +125,7 @@ class AppState extends ChangeNotifier {
       _branchSlug = branchSlug;
       changed = true;
     }
-    if (semester != null && semester.isNotEmpty && _semester.isEmpty) {
+    if (semester != null && semester.isNotEmpty && semester != _semester) {
       _semester = semester;
       changed = true;
     }
@@ -126,6 +134,31 @@ class AppState extends ChangeNotifier {
       changed = true;
     }
     if (changed) notifyListeners();
+  }
+
+  Future<void> grantRewardViews([int count = rewardViewsPerAd]) async {
+    if (count <= 0) return;
+    _rewardViewsRemaining += count;
+    notifyListeners();
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_rewardViewsKey, _rewardViewsRemaining);
+    } catch (_) {
+      debugPrint('Could not save reward unlocks');
+    }
+  }
+
+  Future<bool> consumeRewardView() async {
+    if (_rewardViewsRemaining <= 0) return false;
+    _rewardViewsRemaining--;
+    notifyListeners();
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_rewardViewsKey, _rewardViewsRemaining);
+    } catch (_) {
+      debugPrint('Could not save reward unlocks');
+    }
+    return true;
   }
 
   Future<void> setSemester(String semester) async {

@@ -1,9 +1,20 @@
 import 'package:flutter/material.dart';
+
 import 'package:khudkibook/models/book_model.dart';
 import 'package:khudkibook/screens/books/pdf_reader_screen.dart';
+import 'package:khudkibook/services/download_controller.dart';
 import 'package:khudkibook/services/download_service.dart';
-import 'package:velocity_x/velocity_x.dart';
+import 'package:khudkibook/theme/app_colors.dart';
+import 'package:khudkibook/theme/app_dimens.dart';
+import 'package:khudkibook/theme/context_ext.dart';
+import 'package:khudkibook/widgets/app_icon.dart';
+import 'package:khudkibook/widgets/ui.dart';
 
+/// Landing screen for a single piece of material.
+///
+/// The app never sends a student to a third-party viewer: the file is
+/// downloaded once and then read inside Khudkibook, offline. This screen
+/// makes that promise explicit instead of hiding it behind a broken link.
 class BookViewerScreen extends StatefulWidget {
   final BookMaterial material;
 
@@ -19,37 +30,60 @@ class _BookViewerScreenState extends State<BookViewerScreen> {
   bool _isChecking = true;
   bool _isDownloading = false;
   double _progress = 0;
+  late final void Function(double) _onProgress;
 
   @override
   void initState() {
     super.initState();
+    _onProgress = _handleProgress;
     _checkDownload();
+  }
+
+  @override
+  void dispose() {
+    DownloadController.instance.detachProgress(
+      widget.material.downloadUrl,
+      _onProgress,
+    );
+    super.dispose();
+  }
+
+  void _handleProgress(double value) {
+    if (!mounted) return;
+    setState(() => _progress = value);
   }
 
   Future<void> _checkDownload() async {
     final item =
         await _downloadService.getDownloadedItem(widget.material.downloadUrl);
-    if (mounted) {
-      setState(() {
-        _isDownloaded = item != null;
-        _isChecking = false;
-      });
-    }
+    if (!mounted) return;
+    setState(() {
+      _isDownloaded = item != null;
+      _isChecking = false;
+    });
   }
 
   Future<void> _downloadNow() async {
+    if (!mounted) return;
     setState(() {
       _isDownloading = true;
       _progress = 0;
     });
 
-    final item = await _downloadService.downloadFile(
-      url: widget.material.downloadUrl,
-      fileName: '${widget.material.name}_${widget.material.type}.pdf',
-      onProgress: (progress) {
-        if (mounted) setState(() => _progress = progress);
-      },
-    );
+    DownloadItem? item;
+    try {
+      item = await DownloadController.instance.download(
+        url: widget.material.downloadUrl,
+        fileName: '${widget.material.name}_${widget.material.type}.pdf',
+        title: widget.material.name,
+        onProgress: _onProgress,
+      );
+    } finally {
+      DownloadController.instance.detachProgress(
+        widget.material.downloadUrl,
+        _onProgress,
+      );
+    }
 
     if (!mounted) return;
     setState(() {
@@ -58,35 +92,35 @@ class _BookViewerScreenState extends State<BookViewerScreen> {
     });
 
     if (item != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Downloaded successfully'),
-          backgroundColor: Colors.green,
-          behavior: SnackBarBehavior.floating,
-        ),
+      showAppSnack(
+        context,
+        'Downloaded — ready to read offline',
+        icon: Icons.check_circle_outline_rounded,
+        accent: AppColors.success,
       );
     }
   }
 
   Future<void> _openFile() async {
+    if (!mounted) return;
     final item =
         await _downloadService.getDownloadedItem(widget.material.downloadUrl);
     if (item == null || !mounted) return;
-    final path = await _downloadService.getLocalPath(item);
+    final String? path = await _downloadService.getLocalPath(item);
     if (!mounted) return;
     if (path == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('File not found on this device'),
-          backgroundColor: Colors.red,
-        ),
+      showAppSnack(
+        context,
+        'File not found on this device',
+        icon: Icons.error_outline_rounded,
+        accent: AppColors.danger,
       );
       return;
     }
-    // Content stays inside the app - no third-party viewer.
+    // Content stays inside the app — no third-party viewer.
     Navigator.push(
       context,
-      MaterialPageRoute(
+      MaterialPageRoute<void>(
         builder: (_) => PdfReaderScreen(title: item.name, filePath: path),
       ),
     );
@@ -94,74 +128,99 @@ class _BookViewerScreenState extends State<BookViewerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final m = widget.material;
-    final viewerUrl =
-        m.viewUrl.isNotEmpty && m.viewUrl != '0' ? m.viewUrl : m.downloadUrl;
-
-    Widget content;
-
-    if (viewerUrl.isEmpty || viewerUrl == '0') {
-      content = Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Container(
-                width: 120,
-                height: 120,
-                decoration: BoxDecoration(
-                  color: context.isDarkMode
-                      ? Colors.orange.withValues(alpha: 0.12)
-                      : Colors.orange.withValues(alpha: 0.1),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(Icons.menu_book,
-                    size: 56, color: Colors.orange),
-              ),
-              const SizedBox(height: 20),
-              m.name.text.xl2.bold.center.color(context.primaryColor).make(),
-              const SizedBox(height: 8),
-              'Download the file to read it offline anytime.'
-                  .text
-                  .center
-                  .color(context.primaryColor.withValues(alpha: 0.6))
-                  .make(),
-              const SizedBox(height: 24),
-              _buildDownloadButton(context),
-            ],
-          ),
-        ),
-      );
-    } else {
-      content = WebViewPlaceholder(
-        url: viewerUrl,
-        title: m.name,
-        onDownload: _isDownloaded ? _openFile : _downloadNow,
-        isDownloaded: _isDownloaded,
-        isDownloading: _isDownloading,
-        progress: _progress,
-      );
-    }
+    final BookMaterial m = widget.material;
 
     return Scaffold(
+      backgroundColor: context.canvas,
       appBar: AppBar(
         elevation: 0,
-        title: m.name.text.bold.color(context.primaryColor).xl2.make(),
-        actions: [
+        title: Text(
+          m.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        actions: <Widget>[
           if (!_isChecking)
             IconButton(
-              icon: Icon(
-                _isDownloaded ? Icons.download_done : Icons.file_download,
-                color: _isDownloaded ? Colors.green.shade600 : null,
+              icon: AppIcon(
+                _isDownloaded
+                    ? Icons.download_done_rounded
+                    : Icons.file_download_outlined,
+                color: _isDownloaded ? AppColors.success : null,
               ),
               tooltip: _isDownloaded ? 'Open downloaded file' : 'Download',
-              onPressed:
-                  _isDownloading ? null : (_isDownloaded ? _openFile : _downloadNow),
+              onPressed: _isDownloading
+                  ? null
+                  : (_isDownloaded ? _openFile : _downloadNow),
             ),
+          const SizedBox(width: AppSpacing.xs),
         ],
       ),
-      body: content,
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.lg,
+          AppSpacing.lg,
+          AppSpacing.lg,
+          AppSpacing.xxl,
+        ),
+        children: <Widget>[
+          Center(
+            child: GradientCover(
+              seed: m.name,
+              icon: AppColors.iconForType(m.type),
+              size: 132,
+              radius: AppRadius.xl,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xl),
+          Text(
+            m.name,
+            textAlign: TextAlign.center,
+            style: context.tt.headlineSmall,
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.sm,
+            children: <Widget>[
+              AppPill(
+                label: AppColors.labelForType(m.type),
+                color: AppColors.forType(m.type),
+              ),
+              if (m.branch.isNotEmpty)
+                AppPill(label: m.branch, color: AppColors.brand),
+              if (m.semester.isNotEmpty)
+                AppPill(
+                  label: 'Sem ${m.semester}',
+                  color: AppColors.brandSoft,
+                ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xl),
+          AppCard(
+            child: Row(
+              children: <Widget>[
+                const AppIcon(
+                  Icons.lock_outline_rounded,
+                  size: 18,
+                  color: AppColors.success,
+                ),
+                const SizedBox(width: AppSpacing.md),
+                Expanded(
+                  child: Text(
+                    'Downloaded files stay inside Khudkibook — read them '
+                    'offline, no third-party app needed.',
+                    style: context.tt.bodySmall!.copyWith(color: context.muted),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xl),
+          _buildDownloadButton(context),
+        ],
+      ),
     );
   }
 
@@ -169,146 +228,40 @@ class _BookViewerScreenState extends State<BookViewerScreen> {
     if (_isDownloading) {
       return Column(
         mainAxisSize: MainAxisSize.min,
-        children: [
+        children: <Widget>[
           ClipRRect(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: AppRadius.all(AppRadius.pill),
             child: LinearProgressIndicator(
               value: _progress,
               minHeight: 8,
             ),
           ),
-          const SizedBox(height: 8),
-          'Downloading... ${(_progress * 100).toStringAsFixed(0)}%'
-              .text
-              .color(context.primaryColor)
-              .make(),
+          const SizedBox(height: AppSpacing.sm),
+          Text(
+            'Downloading… ${(_progress * 100).toStringAsFixed(0)}%',
+            style: context.tt.labelMedium!.copyWith(color: context.cs.primary),
+          ),
         ],
       );
     }
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (_isDownloaded)
-          ElevatedButton.icon(
-            onPressed: _openFile,
-            icon: const Icon(Icons.download_done),
-            label: const Text('Open Downloaded File'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.green.shade600,
-            ),
-          )
-        else
-          ElevatedButton.icon(
-            onPressed: _downloadNow,
-            icon: const Icon(Icons.download),
-            label: const Text('Download & Read Offline'),
-          ),
-      ],
-    );
-  }
-}
 
-class WebViewPlaceholder extends StatelessWidget {
-  final String url;
-  final String title;
-  final VoidCallback onDownload;
-  final bool isDownloaded;
-  final bool isDownloading;
-  final double progress;
-
-  const WebViewPlaceholder({
-    super.key,
-    required this.url,
-    required this.title,
-    required this.onDownload,
-    required this.isDownloaded,
-    required this.isDownloading,
-    required this.progress,
-  });
-
-  static const String _keepInApp =
-      'This app keeps content in-app. Download it once\n'
-      'to read instantly, even offline - no third-party app needed.';
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      color: context.canvasColor,
-      child: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Container(
-                width: 140,
-                height: 140,
-                decoration: BoxDecoration(
-                  color: context.isDarkMode
-                      ? Colors.orange.withValues(alpha: 0.12)
-                      : Colors.orange.withValues(alpha: 0.1),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  Icons.menu_book,
-                  size: 64,
-                  color: Colors.orange.shade600,
-                ),
-              ),
-              const SizedBox(height: 20),
-              title.text.xl2.bold.center.color(context.primaryColor).make(),
-              const SizedBox(height: 8),
-              _keepInApp.text
-                  .center
-                  .color(context.primaryColor.withValues(alpha: 0.6))
-                  .make(),
-              const SizedBox(height: 24),
-              if (isDownloading) ...[
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
-                  child: LinearProgressIndicator(
-                    value: progress,
-                    minHeight: 8,
-                    backgroundColor:
-                        context.primaryColor.withValues(alpha: 0.1),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                'Downloading... ${(progress * 100).toStringAsFixed(0)}%'
-                    .text
-                    .color(context.primaryColor)
-                    .make(),
-              ] else ...[
-                ElevatedButton.icon(
-                  onPressed: onDownload,
-                  icon: Icon(
-                      isDownloaded ? Icons.download_done : Icons.download),
-                  label: Text(isDownloaded
-                      ? 'Open Downloaded File'
-                      : 'Download & Read Offline'),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      Icons.lock,
-                      size: 14,
-                      color: context.primaryColor.withValues(alpha: 0.5),
-                    ),
-                    const SizedBox(width: 6),
-                    'Reads offline inside the app'
-                        .text
-                        .xs
-                        .color(context.primaryColor.withValues(alpha: 0.5))
-                        .make(),
-                  ],
-                ),
-              ],
-            ],
-          ),
+    if (_isDownloaded) {
+      return FilledButton.icon(
+        onPressed: _openFile,
+        icon: const AppIcon(Icons.download_done_rounded),
+        label: const Text('Open downloaded file'),
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(0, 52),
+          backgroundColor: AppColors.success,
         ),
-      ),
+      );
+    }
+
+    return FilledButton.icon(
+      onPressed: _downloadNow,
+      icon: const AppIcon(Icons.download_rounded),
+      label: const Text('Download & read offline'),
+      style: FilledButton.styleFrom(minimumSize: const Size(0, 52)),
     );
   }
 }

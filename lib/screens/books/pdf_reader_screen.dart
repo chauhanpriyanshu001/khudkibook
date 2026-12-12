@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import 'package:khudkibook/services/reading_progress_service.dart';
 import 'package:khudkibook/theme/app_dimens.dart';
 import 'package:khudkibook/theme/context_ext.dart';
 import 'package:khudkibook/widgets/empty_state.dart';
+import 'package:khudkibook/widgets/app_icon.dart';
 
 /// Distraction-free reader.
 ///
@@ -45,6 +47,12 @@ class _PdfReaderScreenState extends State<PdfReaderScreen> {
   bool _immersive = false;
   bool _night = false;
   String? _error;
+
+  /// Progress used to be written to `SharedPreferences` on *every* page turn.
+  /// That is a JSON encode plus a platform-channel write per page — enough to
+  /// stutter while flipping through a long PDF. Writes are now coalesced: the
+  /// last page is persisted once the reader pauses, and always on exit.
+  Timer? _saveTimer;
 
   @override
   void initState() {
@@ -97,6 +105,7 @@ class _PdfReaderScreenState extends State<PdfReaderScreen> {
 
   @override
   void dispose() {
+    _saveTimer?.cancel();
     _saveProgress();
     _controller?.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -111,6 +120,13 @@ class _PdfReaderScreenState extends State<PdfReaderScreen> {
       page: _page,
       totalPages: _total,
     );
+  }
+
+  /// Coalesces progress writes: one write after the reader settles instead of
+  /// one per page.
+  void _scheduleSave() {
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 1200), _saveProgress);
   }
 
   void _toggleImmersive() {
@@ -147,7 +163,7 @@ class _PdfReaderScreenState extends State<PdfReaderScreen> {
               actions: <Widget>[
                 IconButton(
                   tooltip: _night ? 'Day mode' : 'Night mode',
-                  icon: Icon(
+                  icon: AppIcon(
                     _night
                         ? Icons.light_mode_outlined
                         : Icons.dark_mode_outlined,
@@ -156,7 +172,7 @@ class _PdfReaderScreenState extends State<PdfReaderScreen> {
                 ),
                 IconButton(
                   tooltip: 'Full screen',
-                  icon: const Icon(Icons.fullscreen_rounded),
+                  icon: const AppIcon(Icons.fullscreen_rounded),
                   onPressed: _toggleImmersive,
                 ),
               ],
@@ -214,7 +230,7 @@ class _PdfReaderScreenState extends State<PdfReaderScreen> {
       onPageChanged: (int page) {
         if (!mounted) return;
         setState(() => _page = page);
-        _saveProgress();
+        _scheduleSave();
       },
       onDocumentError: (Object error) {
         if (!mounted) return;

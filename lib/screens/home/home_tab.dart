@@ -1,34 +1,36 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'package:google_mobile_ads/google_mobile_ads.dart' hide AppState;
 import 'package:provider/provider.dart';
 
+import 'package:khudkibook/models/gtu_notification_event.dart';
 import 'package:khudkibook/models/subject_model.dart';
 import 'package:khudkibook/screens/books/pdf_reader_screen.dart';
 import 'package:khudkibook/screens/books/subject_detail_screen.dart';
 import 'package:khudkibook/services/ad_service.dart';
 import 'package:khudkibook/services/material_service.dart';
+import 'package:khudkibook/services/notification_inbox_service.dart';
 import 'package:khudkibook/services/reading_progress_service.dart';
 import 'package:khudkibook/state/app_state.dart';
 import 'package:khudkibook/theme/app_colors.dart';
 import 'package:khudkibook/theme/app_dimens.dart';
+import 'package:khudkibook/utils/routes.dart';
 import 'package:khudkibook/theme/context_ext.dart';
-import 'package:khudkibook/widgets/app_logo.dart';
+import 'package:khudkibook/widgets/app_icon.dart';
 import 'package:khudkibook/widgets/custom_drawer.dart';
 import 'package:khudkibook/widgets/empty_state.dart';
+import 'package:khudkibook/widgets/gtu_notice_detail_sheet.dart';
+import 'package:khudkibook/widgets/paper_art.dart';
 import 'package:khudkibook/widgets/skeleton.dart';
 import 'package:khudkibook/widgets/ui.dart';
+import 'package:google_mobile_ads/google_mobile_ads.dart' hide AppState;
 
-/// Personalised home.
+/// The home tab — the screen a student lands on every morning.
 ///
-/// Principles applied:
-/// * **Recognition over recall** — a greeting with the student's name, their
-///   branch and semester always visible, and subject covers instead of text.
-/// * **Continuity** — "Pick up where you left off" restores the exact page.
-/// * **User control** — semester switching is a one-tap chip row, not a
-///   buried settings screen.
-/// * **Progressive disclosure** — saved subjects and quick actions sit above
-///   the full grid so the common path is short.
+/// It answers four questions in order, without scrolling:
+/// *what am I studying* (hero + branch/semester),
+/// *where did I stop* (continue reading),
+/// *what should I grab* (quick actions),
+/// *what are my subjects* (grid).
 class HomeTab extends StatefulWidget {
   final String branch;
   final String branchSlug;
@@ -36,6 +38,7 @@ class HomeTab extends StatefulWidget {
   final String urlPrefix;
   final VoidCallback? onOpenSearch;
   final VoidCallback? onOpenDownloads;
+  final ScrollController? scrollController;
 
   const HomeTab({
     super.key,
@@ -45,6 +48,7 @@ class HomeTab extends StatefulWidget {
     this.urlPrefix = '',
     this.onOpenSearch,
     this.onOpenDownloads,
+    this.scrollController,
   });
 
   @override
@@ -55,15 +59,14 @@ class _HomeTabState extends State<HomeTab> {
   final MaterialService _materialService = MaterialService();
   final ReadingProgressService _progressService = ReadingProgressService();
   final AdService _adService = AdService();
+  final AdBannerController _bannerController = AdBannerController();
 
-  BannerAd? _bannerAd;
   List<Subject>? _subjects;
   List<String> _availableSemesters = const <String>[];
   List<ReadingProgress> _continueReading = const <ReadingProgress>[];
   late String _semester = widget.semester;
   bool _loading = true;
   String? _error;
-  final String _query = '';
 
   String get _branchSlug =>
       widget.branchSlug.isEmpty ? 'it' : widget.branchSlug;
@@ -71,13 +74,14 @@ class _HomeTabState extends State<HomeTab> {
   @override
   void initState() {
     super.initState();
-    _initBannerAd();
+    _bannerController.load();
     _load();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       final AppState state = context.read<AppState>();
       state.hydrateProfile(
         branch: widget.branch,
-        branchSlug: _branchSlug,
+        branchSlug: widget.branchSlug,
         semester: widget.semester,
         urlPrefix: widget.urlPrefix,
       );
@@ -90,24 +94,13 @@ class _HomeTabState extends State<HomeTab> {
 
   @override
   void dispose() {
-    _bannerAd?.dispose();
+    _bannerController.dispose();
     super.dispose();
   }
 
-  void _initBannerAd() {
-    try {
-      _bannerAd = _adService.createBannerAd()..load();
-    } catch (e) {
-      debugPrint('Banner load error: $e');
-    }
-  }
-
   Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
     try {
+      await _materialService.ensureCatalog();
       final List<Subject> subjects = await _materialService.getSubjects(
         branchSlug: _branchSlug,
         semester: _semester,
@@ -120,19 +113,20 @@ class _HomeTabState extends State<HomeTab> {
         urlPrefix: widget.urlPrefix,
       );
       final List<ReadingProgress> progress =
-          await _progressService.recent(limit: 5);
+          await _progressService.recent(limit: 6);
       if (!mounted) return;
       setState(() {
         _subjects = subjects;
         _availableSemesters = semesters;
         _continueReading = progress;
         _loading = false;
+        _error = null;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = '$e';
         _loading = false;
+        _error = e.toString();
       });
     }
   }
@@ -146,395 +140,634 @@ class _HomeTabState extends State<HomeTab> {
 
   void _openSubject(Subject subject) {
     _adService.showInterstitialAd();
-    Navigator.push(
-      context,
-      MaterialPageRoute<void>(
-        builder: (_) => SubjectDetailScreen(
-          subject: subject,
-          semesterSubjects: _subjects ?? const <Subject>[],
-          availableSemesters: _availableSemesters,
-          onSemesterSelected: _onSemesterSelected,
-        ),
-      ),
-    );
+    Navigator.of(context)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => SubjectDetailScreen(
+              subject: subject,
+              semesterSubjects: _subjects ?? const <Subject>[],
+              availableSemesters: _availableSemesters,
+            ),
+          ),
+        )
+        .then((_) => _refreshProgress());
   }
 
-  List<Subject> get _visibleSubjects {
-    final List<Subject> all = _subjects ?? const <Subject>[];
-    if (_query.trim().isEmpty) return all;
-    final String q = _query.trim().toLowerCase();
-    return all
-        .where((s) =>
-            s.name.toLowerCase().contains(q) ||
-            s.code.toLowerCase().contains(q))
-        .toList();
+  Future<void> _refreshProgress() async {
+    final List<ReadingProgress> progress =
+        await _progressService.recent(limit: 6);
+    if (!mounted) return;
+    setState(() => _continueReading = progress);
   }
+
+  int get _bookCount => (_subjects ?? const <Subject>[])
+      .fold<int>(0, (int sum, Subject s) => sum + s.books.length);
+
+  int get _paperCount => (_subjects ?? const <Subject>[])
+      .fold<int>(0, (int sum, Subject s) => sum + s.papers.length);
 
   @override
   Widget build(BuildContext context) {
-    final AppState state = context.watch<AppState>();
-
     return Scaffold(
       drawer: const CustomDrawer(),
-      body: SafeArea(
-        top: false,
-        bottom: false,
-        child: RefreshIndicator(
-          onRefresh: _load,
-          child: CustomScrollView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            slivers: <Widget>[
-              _buildAppBar(state),
+      backgroundColor: context.canvas,
+      body: RefreshIndicator(
+        onRefresh: _load,
+        color: context.cs.primary,
+        child: CustomScrollView(
+          controller: widget.scrollController,
+          physics: const AlwaysScrollableScrollPhysics(
+            parent: BouncingScrollPhysics(),
+          ),
+          slivers: <Widget>[
+            HomeHeroAppBar(
+              branch: widget.branch,
+              semester: _semester,
+              subjectCount: (_subjects ?? const <Subject>[]).length,
+              bookCount: _bookCount,
+              paperCount: _paperCount,
+              name: context.watch<AppState>().firstName,
+              onOpenDownloads: widget.onOpenDownloads,
+            ),
+            SliverToBoxAdapter(
+              child: _SearchEntry(onTap: widget.onOpenSearch),
+            ),
+            SliverToBoxAdapter(child: _NoticeUpdates()),
+            if (_availableSemesters.length > 1)
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppSpacing.lg,
-                    AppSpacing.sm,
-                    AppSpacing.lg,
-                    AppSpacing.lg,
-                  ),
-                  child: _SearchEntry(onTap: widget.onOpenSearch),
-                ),
-              ),
-              if (_availableSemesters.length > 1)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: AppSpacing.lg),
-                    child: SemesterSelector(
-                      semesters: _availableSemesters,
-                      selected: _semester,
-                      onSelected: _onSemesterSelected,
-                    ),
+                  padding: const EdgeInsets.only(top: AppSpacing.md),
+                  child: SemesterSelector(
+                    semesters: _availableSemesters,
+                    selected: _semester,
+                    onSelected: _onSemesterSelected,
                   ),
                 ),
-              if (_continueReading.isNotEmpty)
-                SliverToBoxAdapter(child: _buildContinueReading()),
-              if (state.saved.isNotEmpty)
-                SliverToBoxAdapter(child: _buildSaved(state)),
-              SliverToBoxAdapter(child: _buildQuickActions()),
-              ..._buildSubjectSlivers(),
-              const SliverToBoxAdapter(
-                child: SizedBox(height: AppSpacing.xxl),
               ),
-            ],
-          ),
-        ),
-      ),
-      bottomNavigationBar: _bannerAd == null
-          ? null
-          : SizedBox(
-              height: 52,
-              child: Center(child: AdWidget(ad: _bannerAd!)),
-            ),
-    );
-  }
-
-  // ------------------------------------------------------------------ header
-  Widget _buildAppBar(AppState state) {
-    final String hour = _greeting();
-    return SliverAppBar(
-      pinned: true,
-      expandedHeight: 148,
-      backgroundColor: context.cs.surface,
-      surfaceTintColor: Colors.transparent,
-      leading: Builder(
-        builder: (BuildContext context) => IconButton(
-          icon: const Icon(Icons.menu_rounded),
-          tooltip: 'More',
-          onPressed: () => Scaffold.of(context).openDrawer(),
-        ),
-      ),
-      actions: <Widget>[
-        IconButton(
-          icon: const Icon(Icons.download_outlined),
-          tooltip: 'Offline library',
-          onPressed: widget.onOpenDownloads,
-        ),
-        const SizedBox(width: AppSpacing.xs),
-      ],
-      flexibleSpace: FlexibleSpaceBar(
-        titlePadding: const EdgeInsets.only(
-          left: AppSpacing.lg,
-          bottom: AppSpacing.md,
-          right: AppSpacing.lg,
-        ),
-        title: LayoutBuilder(
-          builder: (BuildContext context, BoxConstraints constraints) {
-            final bool collapsed = constraints.maxHeight < 70;
-            if (collapsed) {
-              return Row(
-                children: <Widget>[
-                  const AppLogo(size: 26),
-                  const SizedBox(width: AppSpacing.sm),
-                  Text('Khudkibook', style: context.tt.titleMedium),
-                ],
-              );
-            }
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                Text(
-                  '$hour, ${state.firstName}',
-                  style: context.tt.bodyMedium!.copyWith(color: context.muted),
-                ),
-                const SizedBox(height: AppSpacing.xxs),
-                Text(
-                  widget.branch.isEmpty ? 'Your studies' : widget.branch,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.tt.headlineSmall,
-                ),
-                const SizedBox(height: AppSpacing.xs),
-                Row(
-                  children: <Widget>[
-                    AppPill(label: 'Semester $_semester'),
-                    const SizedBox(width: AppSpacing.sm),
-                    if (_subjects != null)
-                      AppPill(
-                        label: '${_subjects!.length} subjects',
-                        color: AppColors.info,
-                      ),
-                  ],
-                ),
-              ],
-            );
-          },
-        ),
-      ),
-    );
-  }
-
-  static String _greeting() {
-    final int h = DateTime.now().hour;
-    if (h < 12) return 'Good morning';
-    if (h < 17) return 'Good afternoon';
-    if (h < 21) return 'Good evening';
-    return 'Studying late';
-  }
-
-  // -------------------------------------------------------- continue reading
-  Widget _buildContinueReading() {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: AppSpacing.xl),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Padding(
-            padding: AppSpacing.page,
-            child: SectionHeader(
-              title: 'Pick up where you left off',
-              subtitle: 'Your reading is saved automatically',
-              actionLabel: 'Library',
-              onAction: widget.onOpenDownloads,
-            ),
-          ),
-          SizedBox(
-            height: 132,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: AppSpacing.page,
-              itemCount: _continueReading.length,
-              separatorBuilder: (_, __) =>
-                  const SizedBox(width: AppSpacing.md),
-              itemBuilder: (BuildContext context, int index) {
-                final ReadingProgress item = _continueReading[index];
-                return SizedBox(
-                  width: 250,
-                  child: AppCard(
-                    padding: const EdgeInsets.all(AppSpacing.lg),
-                    onTap: () => Navigator.push(
-                      context,
+            if (_continueReading.isNotEmpty)
+              SliverToBoxAdapter(
+                child: _ContinueReadingRail(
+                  items: _continueReading,
+                  onOpen: (ReadingProgress p) {
+                    Navigator.of(context).push(
                       MaterialPageRoute<void>(
-                        builder: (_) => PdfReaderScreen(
-                          title: item.title,
-                          filePath: item.filePath,
-                          initialPage: item.page,
-                        ),
+                        builder: (_) => PdfReaderRoute(p: p),
                       ),
-                    ).then((_) => _load()),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Row(
-                          children: <Widget>[
-                            GradientCover(
-                              seed: item.title,
-                              icon: Icons.menu_book_rounded,
-                              size: 40,
-                              radius: AppRadius.sm,
-                            ),
-                            const SizedBox(width: AppSpacing.md),
-                            Expanded(
-                              child: Text(
-                                item.title,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: context.tt.titleSmall,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const Spacer(),
-                        ClipRRect(
-                          borderRadius: AppRadius.all(AppRadius.pill),
-                          child: LinearProgressIndicator(
-                            value: item.fraction,
-                            minHeight: 6,
-                          ),
-                        ),
-                        const SizedBox(height: AppSpacing.sm),
-                        Text(
-                          item.totalPages > 0
-                              ? 'Page ${item.page} of ${item.totalPages}  ·  ${item.percent}%'
-                              : 'Page ${item.page}',
-                          style: context.tt.labelSmall!
-                              .copyWith(color: context.muted),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
+                    );
+                  },
+                ),
+              ),
+            _buildSavedRail(),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.lg,
+                  AppSpacing.xxl,
+                  AppSpacing.lg,
+                  AppSpacing.md,
+                ),
+                child: SectionHeader(
+                  title: 'Your subjects',
+                  subtitle: _semester.isEmpty
+                      ? null
+                      : 'Semester $_semester · ${widget.branch}',
+                  actionLabel: _subjects?.isEmpty ?? true ? null : 'Refresh',
+                  onAction: _subjects?.isEmpty ?? true ? null : _load,
+                ),
+              ),
             ),
-          ),
-        ],
+            _buildSubjectSlivers(),
+            _buildBanner(),
+            const SliverToBoxAdapter(child: SizedBox(height: AppSpacing.xxl)),
+          ],
+        ),
       ),
     );
   }
 
-  // ------------------------------------------------------------------ saved
-  Widget _buildSaved(AppState state) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: AppSpacing.xl),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          const Padding(
-            padding: AppSpacing.page,
-            child: SectionHeader(
-              title: 'Saved subjects',
-              subtitle: 'Pinned by you for quick access',
+  /// Banner ad, rendered inline at the end of the feed.
+  ///
+  /// The ad is mounted only once it has loaded, and it keeps a stable key so
+  /// the underlying platform view is created once instead of being rebuilt
+  /// (which Android rejects with *"Trying to create an already created
+  /// platform view"*).
+  Widget _buildBanner() {
+    return SliverToBoxAdapter(
+      child: ValueListenableBuilder<BannerAd?>(
+        valueListenable: _bannerController.ad,
+        builder: (BuildContext context, BannerAd? ad, Widget? child) {
+          if (ad == null) return const SizedBox.shrink();
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.lg,
+              AppSpacing.lg,
+              AppSpacing.lg,
+              0,
             ),
-          ),
-          SizedBox(
-            height: 96,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: AppSpacing.page,
-              itemCount: state.saved.length,
-              separatorBuilder: (_, __) =>
-                  const SizedBox(width: AppSpacing.md),
-              itemBuilder: (BuildContext context, int index) {
-                final SavedSubject saved = state.saved[index];
-                return SizedBox(
-                  width: 200,
-                  child: AppCard(
-                    padding: const EdgeInsets.all(AppSpacing.md),
-                    onTap: () => _openSavedSubject(saved),
-                    child: Row(
-                      children: <Widget>[
-                        GradientCover(
-                          seed: saved.name,
-                          size: 44,
-                          radius: AppRadius.sm,
-                        ),
-                        const SizedBox(width: AppSpacing.md),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: <Widget>[
-                              Text(
-                                saved.name,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: context.tt.labelMedium,
-                              ),
-                              Text(
-                                'Sem ${saved.semester}',
-                                style: context.tt.labelSmall!
-                                    .copyWith(color: context.muted),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
+            child: SizedBox(
+              height: 54,
+              child: Center(
+                child: AdWidget(ad: ad, key: const ValueKey<String>('home-banner')),
+              ),
             ),
-          ),
-        ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildSavedRail() {
+    final AppState state = context.watch<AppState>();
+    final List<SavedSubject> saved = state.saved;
+    if (saved.isEmpty) return const SliverToBoxAdapter();
+    return SliverToBoxAdapter(
+      child: Padding(
+        padding: const EdgeInsets.only(top: AppSpacing.xxl),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+              child: SectionHeader(
+                title: 'Saved subjects',
+                subtitle: 'Pinned for quick access',
+              ),
+            ),
+            SizedBox(
+              height: 96,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: AppSpacing.page,
+                itemCount: saved.length,
+                separatorBuilder: (_, __) => const SizedBox(width: AppSpacing.md),
+                itemBuilder: (BuildContext context, int index) {
+                  final SavedSubject item = saved[index];
+                  return _SavedCard(
+                    subject: item,
+                    onTap: () => _openSavedSubject(item),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 
   void _openSavedSubject(SavedSubject saved) {
-    final Subject? match = (_subjects ?? const <Subject>[])
-        .cast<Subject?>()
-        .firstWhere((s) => s?.id == saved.id, orElse: () => null);
+    final List<Subject> subjects = _subjects ?? const <Subject>[];
+    final Subject? match = subjects.cast<Subject?>().firstWhere(
+          (Subject? s) => s?.name == saved.name,
+          orElse: () => null,
+        );
     if (match != null) {
       _openSubject(match);
       return;
     }
-    // The saved subject belongs to a different semester — switch to it first.
-    if (saved.semester.isNotEmpty && saved.semester != _semester) {
-      _onSemesterSelected(saved.semester);
-      showAppSnack(
-        context,
-        'Switched to semester ${saved.semester}',
-        icon: Icons.swap_horiz_rounded,
-      );
-    }
+    _materialService
+        .getSubjects(
+          branchSlug: saved.branchName.isEmpty ? _branchSlug : _branchSlug,
+          semester: saved.semester,
+          branchName: saved.branchName,
+        )
+        .then((List<Subject> found) {
+      if (!mounted || found.isEmpty) return;
+      final Subject? hit = found.cast<Subject?>().firstWhere(
+            (Subject? s) => s?.name == saved.name,
+            orElse: () => null,
+          );
+      if (hit != null) _openSubject(hit);
+    });
   }
 
-  // --------------------------------------------------------- quick actions
-  Widget _buildQuickActions() {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: AppSpacing.xl),
+  Widget _buildSubjectSlivers() {
+    if (_loading) {
+      return const SliverToBoxAdapter(child: SkeletonSubjectGrid());
+    }
+    if (_error != null) {
+      return SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+          child: AppErrorState(
+            message: _error!,
+            onRetry: _load,
+          ),
+        ),
+      );
+    }
+    final List<Subject> subjects = _subjects ?? const <Subject>[];
+    if (subjects.isEmpty) {
+      return SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+          child: AppEmptyState(
+            icon: Icons.auto_stories_rounded,
+            title: 'Nothing published yet',
+            subtitle:
+                'The university has not uploaded material for this branch and '
+                'semester. Try another semester or branch.',
+            actionLabel: 'Try another semester',
+            actionIcon: Icons.swap_horiz_rounded,
+            onAction: () {
+              if (_availableSemesters.length > 1) {
+                final int next = _availableSemesters.indexOf(_semester) + 1;
+                _onSemesterSelected(
+                  _availableSemesters[next % _availableSemesters.length],
+                );
+              }
+            },
+          ),
+        ),
+      );
+    }
+
+    return SliverPadding(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+      sliver: SliverGrid(
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 2,
+          mainAxisSpacing: AppSpacing.md,
+          crossAxisSpacing: AppSpacing.md,
+          mainAxisExtent: 236,
+        ),
+        delegate: SliverChildBuilderDelegate(
+          (BuildContext context, int index) {
+            final Subject subject = subjects[index];
+            return RepaintBoundary(
+              child: AppEntrance(
+                index: index,
+                child: _SubjectCard(
+                  subject: subject,
+                  onTap: () => _openSubject(subject),
+                ),
+              ),
+            );
+          },
+          childCount: subjects.length,
+        ),
+      ),
+    );
+  }
+}
+
+/// Small helper so the continue-reading rail can open a saved PDF without
+/// duplicating the route construction.
+class PdfReaderRoute extends StatelessWidget {
+  final ReadingProgress p;
+
+  const PdfReaderRoute({super.key, required this.p});
+
+  @override
+  Widget build(BuildContext context) {
+    return PdfReaderScreen(
+      title: p.title,
+      filePath: p.filePath,
+      initialPage: p.page,
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Hero
+// ---------------------------------------------------------------------------
+
+class HomeHeroAppBar extends StatelessWidget {
+  final String branch;
+  final String semester;
+  final int subjectCount;
+  final int bookCount;
+  final int paperCount;
+  final String name;
+  final VoidCallback? onOpenDownloads;
+
+  static const double expandedHeight = 268;
+
+  const HomeHeroAppBar({
+    super.key,
+    required this.branch,
+    required this.semester,
+    required this.subjectCount,
+    required this.bookCount,
+    required this.paperCount,
+    this.name = '',
+    this.onOpenDownloads,
+  });
+
+  static String greeting() {
+    final int hour = DateTime.now().hour;
+    if (hour < 12) return 'Good morning';
+    if (hour < 17) return 'Good afternoon';
+    if (hour < 21) return 'Good evening';
+    return 'Studying late';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SliverAppBar(
+      pinned: true,
+      expandedHeight: expandedHeight,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      backgroundColor: context.canvas,
+      surfaceTintColor: Colors.transparent,
+      foregroundColor: Colors.white,
+      leading: Builder(
+        builder: (BuildContext context) => IconButton(
+          icon: const AppIcon(Icons.segment_rounded),
+          tooltip: 'Menu',
+          onPressed: () => Scaffold.of(context).openDrawer(),
+        ),
+      ),
+      actions: <Widget>[
+        IconButton(
+          icon: const AppIcon(Icons.notifications_none_rounded),
+          tooltip: 'Notifications',
+          onPressed: () =>
+              Navigator.of(context).pushNamed(MyRoutes.notifications),
+        ),
+        IconButton(
+          icon: const AppIcon(Icons.bookmarks_outlined),
+          tooltip: 'Saved library',
+          onPressed: onOpenDownloads,
+        ),
+        const SizedBox(width: 4),
+      ],
+      flexibleSpace: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          final double collapsed = kToolbarHeight + MediaQuery.paddingOf(context).top;
+          final double t = ((expandedHeight - constraints.maxHeight) /
+                  (collapsed == 0 ? 1 : collapsed))
+              .clamp(0.0, 1.0);
+
+          return Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              // The clay panel that scrolls away.
+              Opacity(
+                opacity: 1 - (t * 0.9).clamp(0.0, 1.0),
+                child: HomeHeroPanel(
+                  branch: branch,
+                  semester: semester,
+                  subjectCount: subjectCount,
+                  bookCount: bookCount,
+                  paperCount: paperCount,
+                  name: name,
+                ),
+              ),
+              // Compact bar that fades in as the hero collapses.
+              Opacity(
+                opacity: t,
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: SizedBox(
+                    height: kToolbarHeight,
+                    child: Row(
+                      children: <Widget>[
+                        const SizedBox(width: 56),
+                        Expanded(
+                          child: Text(
+                            'Khudkibook',
+                            style: context.tt.titleLarge,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 104),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class HomeHeroPanel extends StatelessWidget {
+  final String branch;
+  final String semester;
+  final int subjectCount;
+  final int bookCount;
+  final int paperCount;
+  final String name;
+
+  const HomeHeroPanel({
+    super.key,
+    required this.branch,
+    required this.semester,
+    required this.subjectCount,
+    required this.bookCount,
+    required this.paperCount,
+    required this.name,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final List<Color> gradient = context.brandGradient;
+    return ClipRRect(
+      borderRadius: const BorderRadius.vertical(
+        bottom: Radius.circular(AppRadius.xl),
+      ),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: gradient,
+          ),
+        ),
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            // Soft light bloom behind the artwork.
+            Positioned(
+              right: -40,
+              top: -30,
+              child: Container(
+                width: 220,
+                height: 220,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.white.withValues(alpha: 0.10),
+                ),
+              ),
+            ),
+            Positioned(
+              left: -60,
+              bottom: -70,
+              child: Container(
+                width: 190,
+                height: 190,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.white.withValues(alpha: 0.06),
+                ),
+              ),
+            ),
+            // The hero content is anchored to the bottom of the panel and
+            // keeps its natural height. The flexible space shrinks while the
+            // app bar collapses, so the content is laid out with an unbounded
+            // height and clipped by the panel instead of being squeezed into
+            // a box that is too small for it.
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              bottom: 0,
+              child: LayoutBuilder(
+                builder: (BuildContext context, BoxConstraints constraints) {
+                  final double titleWidth = (constraints.maxWidth -
+                          AppSpacing.xl -
+                          AppSpacing.lg -
+                          128 -
+                          AppSpacing.md)
+                      .clamp(0.0, constraints.maxWidth)
+                      .toDouble();
+                  return UnconstrainedBox(
+                    alignment: Alignment.bottomLeft,
+                    constrainedAxis: Axis.horizontal,
+                    clipBehavior: Clip.hardEdge,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        AppSpacing.xl,
+                        0,
+                        AppSpacing.lg,
+                        AppSpacing.xl,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            name.isEmpty
+                                ? HomeHeroAppBar.greeting()
+                                : '${HomeHeroAppBar.greeting()}, $name',
+                            style: context.tt.bodyMedium!.copyWith(
+                              color: Colors.white.withValues(alpha: 0.85),
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: AppSpacing.xs),
+                          SizedBox(
+                            width: titleWidth,
+                            child: Text(
+                              branch,
+                              style: context.tt.displaySmall!.copyWith(
+                                color: Colors.white,
+                                height: 1.05,
+                              ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(height: AppSpacing.md),
+                          Row(
+                            children: <Widget>[
+                              AppPill(
+                                label: 'Semester $semester',
+                                icon: Icons.school_outlined,
+                                color: Colors.white,
+                              ),
+                              const SizedBox(width: AppSpacing.sm),
+                              Flexible(
+                                child: AppPill(
+                                  label: '$subjectCount subjects',
+                                  icon: Icons.menu_book_outlined,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: AppSpacing.lg),
+                          HomeHeroStats(
+                            subjectCount: subjectCount,
+                            bookCount: bookCount,
+                            paperCount: paperCount,
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            const Positioned(
+              right: AppSpacing.lg,
+              top: 40,
+              child: FloatingArt(
+                intensity: 0.9,
+                child: PaperStackArt(
+                  size: 128,
+                  colors: <Color>[
+                    Color(0xFFFFF6EE),
+                    Color(0xFFF6DFC9),
+                    Color(0xFFE9C3A2),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class HomeHeroStats extends StatelessWidget {
+  final int subjectCount;
+  final int bookCount;
+  final int paperCount;
+
+  const HomeHeroStats({
+    super.key,
+    required this.subjectCount,
+    required this.bookCount,
+    required this.paperCount,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.lg,
+        vertical: AppSpacing.md,
+      ),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.14),
+        borderRadius: AppRadius.all(AppRadius.lg),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+      ),
+      child: Row(
+        children: <Widget>[
+          _stat(context, '$subjectCount', 'Subjects'),
+          _divider(),
+          _stat(context, '$bookCount', 'Books'),
+          _divider(),
+          _stat(context, '$paperCount', 'Papers'),
+        ],
+      ),
+    );
+  }
+
+  Widget _stat(BuildContext context, String value, String label) {
+    return Expanded(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          const Padding(
-            padding: AppSpacing.page,
-            child: SectionHeader(title: 'Jump to'),
+          Text(
+            value,
+            style: context.tt.titleLarge!.copyWith(color: Colors.white),
           ),
-          SizedBox(
-            height: 88,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: AppSpacing.page,
-              children: <Widget>[
-                _QuickAction(
-                  icon: Icons.assignment_rounded,
-                  label: 'Syllabus',
-                  color: AppColors.typeSyllabus,
-                  onTap: () => _openFirstSubjectTab(1),
-                ),
-                const SizedBox(width: AppSpacing.md),
-                _QuickAction(
-                  icon: Icons.edit_note_rounded,
-                  label: 'Papers',
-                  color: AppColors.typePaper,
-                  onTap: () => _openFirstSubjectTab(2),
-                ),
-                const SizedBox(width: AppSpacing.md),
-                _QuickAction(
-                  icon: Icons.download_rounded,
-                  label: 'Offline',
-                  color: AppColors.info,
-                  onTap: widget.onOpenDownloads,
-                ),
-                const SizedBox(width: AppSpacing.md),
-                _QuickAction(
-                  icon: Icons.search_rounded,
-                  label: 'Search all',
-                  color: AppColors.typeNotes,
-                  onTap: widget.onOpenSearch,
-                ),
-              ],
+          const SizedBox(height: 1),
+          Text(
+            label,
+            style: context.tt.labelSmall!.copyWith(
+              color: Colors.white.withValues(alpha: 0.75),
             ),
           ),
         ],
@@ -542,99 +775,117 @@ class _HomeTabState extends State<HomeTab> {
     );
   }
 
-  void _openFirstSubjectTab(int tab) {
-    final List<Subject> subjects = _subjects ?? const <Subject>[];
-    if (subjects.isEmpty) {
-      showAppSnack(context, 'Nothing here yet for this semester.');
-      return;
-    }
-    Navigator.push(
-      context,
-      MaterialPageRoute<void>(
-        builder: (_) => SubjectDetailScreen(
-          subject: subjects.first,
-          semesterSubjects: subjects,
-          availableSemesters: _availableSemesters,
-          onSemesterSelected: _onSemesterSelected,
-          initialTab: tab,
-        ),
-      ),
+  Widget _divider() => Container(
+        width: 1,
+        height: 30,
+        margin: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+        color: Colors.white.withValues(alpha: 0.2),
+      );
+}
+
+// ---------------------------------------------------------------------------
+// Search entry
+// ---------------------------------------------------------------------------
+
+class _NoticeUpdates extends StatelessWidget {
+  final NotificationInboxService _service = NotificationInboxService();
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<List<GtuNotificationEvent>>(
+      stream: _service.watch(limit: 3),
+      builder: (
+        BuildContext context,
+        AsyncSnapshot<List<GtuNotificationEvent>> snapshot,
+      ) {
+        final List<GtuNotificationEvent> events = snapshot.data ?? const <GtuNotificationEvent>[];
+        if (events.isEmpty) return const SizedBox.shrink();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.lg,
+                AppSpacing.lg,
+                AppSpacing.lg,
+                AppSpacing.sm,
+              ),
+              child: SectionHeader(
+                title: 'Latest notices',
+                subtitle: 'GTU updates at a glance',
+                actionLabel: 'View all',
+                onAction: () =>
+                    Navigator.of(context).pushNamed(MyRoutes.notifications),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+              child: Column(
+                children: <Widget>[
+                  for (final GtuNotificationEvent event in events)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                      child: AppCard(
+                        padding: const EdgeInsets.all(AppSpacing.md),
+                        onTap: () => showGtuNoticeDetails(context, event),
+                        child: Row(
+                          children: <Widget>[
+                            Container(
+                              width: 34,
+                              height: 34,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: context.cs.primary.withValues(alpha: 0.12),
+                              ),
+                              child: AppIcon(
+                                Icons.campaign_outlined,
+                                size: 17,
+                                color: context.cs.primary,
+                              ),
+                            ),
+                            const SizedBox(width: AppSpacing.md),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                    event.title.isEmpty
+                                        ? 'GTU update'
+                                        : event.title,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: context.tt.titleSmall,
+                                  ),
+                                  if (event.body.isNotEmpty) ...<Widget>[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      event.body,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: context.tt.bodySmall!.copyWith(
+                                        color: context.muted,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            AppIcon(
+                              Icons.chevron_right_rounded,
+                              size: 18,
+                              color: context.muted,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
     );
-  }
-
-  // --------------------------------------------------------------- subjects
-  List<Widget> _buildSubjectSlivers() {
-    if (_loading) {
-      return <Widget>[
-        const SliverToBoxAdapter(child: SkeletonSubjectGrid()),
-      ];
-    }
-    if (_error != null) {
-      return <Widget>[
-        SliverToBoxAdapter(
-          child: AppErrorState(message: _error!, onRetry: _load),
-        ),
-      ];
-    }
-
-    final List<Subject> subjects = _visibleSubjects;
-    if (subjects.isEmpty) {
-      return <Widget>[
-        SliverToBoxAdapter(
-          child: AppEmptyState(
-            icon: Icons.menu_book_outlined,
-            title: 'Nothing for this semester yet',
-            subtitle:
-                'We could not find materials for ${widget.branch} · Sem $_semester. '
-                'Try a different semester, or search everything.',
-            actionLabel: 'Refresh',
-            onAction: _load,
-            secondaryLabel: 'Search all materials',
-            onSecondary: widget.onOpenSearch,
-          ),
-        ),
-      ];
-    }
-
-    return <Widget>[
-      SliverPadding(
-        padding: AppSpacing.page,
-        sliver: SliverToBoxAdapter(
-          child: SectionHeader(
-            title: 'Your subjects',
-            subtitle: '${subjects.length} in semester $_semester',
-          ),
-        ),
-      ),
-      SliverPadding(
-        padding: const EdgeInsets.fromLTRB(
-          AppSpacing.lg,
-          0,
-          AppSpacing.lg,
-          AppSpacing.lg,
-        ),
-        sliver: SliverGrid(
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            mainAxisSpacing: AppSpacing.md,
-            crossAxisSpacing: AppSpacing.md,
-            childAspectRatio: 0.78,
-          ),
-          delegate: SliverChildBuilderDelegate(
-            (BuildContext context, int index) {
-              final Subject subject = subjects[index];
-              return RepaintBoundary(
-                child: _SubjectCard(
-                  subject: subject,
-                  onTap: () => _openSubject(subject),
-                ),
-              );
-            },
-            childCount: subjects.length,
-          ),
-        ),
-      ),
-    ];
   }
 }
 
@@ -645,34 +896,61 @@ class _SearchEntry extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      label: 'Search books, papers and syllabus',
-      child: Material(
-        color: context.surfaceAlt,
-        borderRadius: AppRadius.all(AppRadius.md),
-        child: InkWell(
-          onTap: onTap,
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.lg,
+        AppSpacing.lg,
+        0,
+      ),
+      child: Semantics(
+        button: true,
+        label: 'Search books, papers and syllabus',
+        child: Material(
+          color: context.cs.surface,
           borderRadius: AppRadius.all(AppRadius.md),
-          child: Container(
-            height: AppTouch.minTarget,
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-            decoration: BoxDecoration(
-              borderRadius: AppRadius.all(AppRadius.md),
-              border: Border.all(color: context.outlineSoft),
-            ),
-            child: Row(
-              children: <Widget>[
-                Icon(Icons.search_rounded, size: 20, color: context.muted),
-                const SizedBox(width: AppSpacing.md),
-                Expanded(
-                  child: Text(
-                    'Search books, papers, syllabus…',
-                    style: context.tt.bodyMedium!
-                        .copyWith(color: context.muted),
+          child: InkWell(
+            borderRadius: AppRadius.all(AppRadius.md),
+            onTap: onTap,
+            child: Container(
+              height: 52,
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+              decoration: BoxDecoration(
+                borderRadius: AppRadius.all(AppRadius.md),
+                border: Border.all(color: context.outlineSoft),
+                boxShadow: context.shadow1,
+              ),
+              child: Row(
+                children: <Widget>[
+                  AppIcon(Icons.search_rounded, color: context.cs.primary),
+                  const SizedBox(width: AppSpacing.md),
+                  Expanded(
+                    child: Text(
+                      'Search subjects, books, papers…',
+                      style: context.tt.bodyMedium!.copyWith(
+                        color: context.muted,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                ),
-              ],
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: context.surfaceAlt,
+                      borderRadius: AppRadius.all(AppRadius.pill),
+                    ),
+                    child: AppIcon(
+                      Icons.arrow_forward_rounded,
+                      size: 16,
+                      color: context.muted,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -681,44 +959,123 @@ class _SearchEntry extends StatelessWidget {
   }
 }
 
-class _QuickAction extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final Color color;
-  final VoidCallback? onTap;
+// ---------------------------------------------------------------------------
+// Continue reading
+// ---------------------------------------------------------------------------
 
-  const _QuickAction({
-    required this.icon,
-    required this.label,
-    required this.color,
-    this.onTap,
+class _ContinueReadingRail extends StatelessWidget {
+  final List<ReadingProgress> items;
+  final ValueChanged<ReadingProgress> onOpen;
+
+  const _ContinueReadingRail({
+    required this.items,
+    required this.onOpen,
   });
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: 96,
-      child: AppCard(
-        padding: const EdgeInsets.all(AppSpacing.md),
-        onTap: onTap,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: <Widget>[
-            Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.14),
-                borderRadius: AppRadius.all(AppRadius.sm),
-              ),
-              child: Icon(icon, size: 18, color: color),
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.xxl),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+            child: SectionHeader(
+              title: 'Pick up where you left off',
+              subtitle: 'Your offline reading, resumed in one tap',
             ),
-            const SizedBox(height: AppSpacing.sm),
+          ),
+          SizedBox(
+            height: 150,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: AppSpacing.page,
+              itemCount: items.length,
+              separatorBuilder: (_, __) => const SizedBox(width: AppSpacing.md),
+              itemBuilder: (BuildContext context, int index) {
+                final ReadingProgress item = items[index];
+                return RepaintBoundary(
+                  child: AppEntrance(
+                    index: index,
+                    child: _ContinueCard(
+                      progress: item,
+                      onTap: () => onOpen(item),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ContinueCard extends StatelessWidget {
+  final ReadingProgress progress;
+  final VoidCallback onTap;
+
+  const _ContinueCard({required this.progress, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final double fraction = progress.fraction;
+    return SizedBox(
+      width: 250,
+      child: AppCard(
+        onTap: onTap,
+        padding: const EdgeInsets.all(AppSpacing.md),
+        radius: AppRadius.lg,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                GradientCover(
+                  seed: progress.title,
+                  icon: Icons.picture_as_pdf_rounded,
+                  size: 38,
+                  radius: AppRadius.sm,
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: Text(
+                    progress.title,
+                    style: context.tt.titleSmall,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+            const Spacer(),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: AppRadius.all(AppRadius.pill),
+                    child: LinearProgressIndicator(
+                      value: fraction,
+                      minHeight: 6,
+                      backgroundColor: context.surfaceAlt,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Text(
+                  '${progress.percent}%',
+                  style: context.tt.labelSmall!.copyWith(
+                    color: context.cs.primary,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.xs),
             Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: context.tt.labelSmall,
+              'Page ${progress.page} of ${progress.totalPages}',
+              style: context.tt.labelSmall!.copyWith(color: context.muted),
             ),
           ],
         ),
@@ -727,87 +1084,50 @@ class _QuickAction extends StatelessWidget {
   }
 }
 
-class _SubjectCard extends StatelessWidget {
-  final Subject subject;
+// ---------------------------------------------------------------------------
+// Saved subjects
+// ---------------------------------------------------------------------------
+
+class _SavedCard extends StatelessWidget {
+  final SavedSubject subject;
   final VoidCallback onTap;
 
-  const _SubjectCard({required this.subject, required this.onTap});
+  const _SavedCard({required this.subject, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    final int count = subject.books.length +
-        subject.gujaratiBooks.length +
-        subject.papers.length +
-        (subject.hasSyllabus ? 1 : 0);
-
-    return Semantics(
-      button: true,
-      label: '${subject.name}, $count materials',
+    return SizedBox(
+      width: 196,
       child: AppCard(
-        padding: EdgeInsets.zero,
         onTap: onTap,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.sm,
+        ),
+        radius: AppRadius.md,
+        child: Row(
           children: <Widget>[
-            Expanded(
-              child: Stack(
-                fit: StackFit.expand,
-                children: <Widget>[
-                  if (subject.imageUrl.isNotEmpty)
-                    CachedNetworkImage(
-                      imageUrl: subject.imageUrl,
-                      fit: BoxFit.cover,
-                      placeholder: (_, __) =>
-                          GradientCover(seed: subject.name, radius: 0),
-                      errorWidget: (_, __, ___) =>
-                          GradientCover(seed: subject.name, radius: 0),
-                    )
-                  else
-                    GradientCover(seed: subject.name, radius: 0),
-                  Positioned(
-                    left: AppSpacing.sm,
-                    top: AppSpacing.sm,
-                    child: AppPill(
-                      label: 'Sem ${subject.semester}',
-                      color: Colors.black54,
-                      filled: true,
-                    ),
-                  ),
-                ],
-              ),
+            GradientCover(
+              seed: subject.name,
+              size: 40,
+              radius: AppRadius.sm,
             ),
-            Padding(
-              padding: const EdgeInsets.all(AppSpacing.md),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
               child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   Text(
                     subject.name,
-                    maxLines: 2,
+                    style: context.tt.labelMedium,
+                    maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: context.tt.titleSmall,
                   ),
-                  const SizedBox(height: AppSpacing.xs),
-                  Row(
-                    children: <Widget>[
-                      Icon(
-                        Icons.layers_outlined,
-                        size: 13,
-                        color: context.muted,
-                      ),
-                      const SizedBox(width: AppSpacing.xs),
-                      Expanded(
-                        child: Text(
-                          subject.code.isNotEmpty
-                              ? '${subject.code} · $count items'
-                              : '$count items',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.tt.labelSmall!
-                              .copyWith(color: context.muted),
-                        ),
-                      ),
-                    ],
+                  const SizedBox(height: 2),
+                  Text(
+                    'Sem ${subject.semester}',
+                    style: context.tt.labelSmall!.copyWith(color: context.muted),
                   ),
                 ],
               ),
@@ -817,4 +1137,181 @@ class _SubjectCard extends StatelessWidget {
       ),
     );
   }
+}
+
+// ---------------------------------------------------------------------------
+// Subject card
+// ---------------------------------------------------------------------------
+
+class _SubjectCard extends StatelessWidget {
+  final Subject subject;
+  final VoidCallback onTap;
+
+  const _SubjectCard({required this.subject, required this.onTap});
+
+  int get _itemCount =>
+      subject.books.length +
+      subject.gujaratiBooks.length +
+      subject.papers.length +
+      (subject.hasSyllabus ? 1 : 0);
+
+  @override
+  Widget build(BuildContext context) {
+    final List<Color> gradient = AppColors.coverGradientFor(subject.name);
+    final String? artwork = _meaningfulArtwork(subject.imageUrl);
+
+    return Semantics(
+      button: true,
+      label: '${subject.name}, $_itemCount materials',
+      child: AppCard(
+        onTap: onTap,
+        padding: EdgeInsets.zero,
+        radius: AppRadius.lg,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            SizedBox(
+              height: 116,
+              width: double.infinity,
+              child: Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  if (artwork != null)
+                    CachedNetworkImage(
+                      imageUrl: artwork,
+                      fit: BoxFit.cover,
+                      fadeInDuration: AppMotion.base,
+                      placeholder: (_, __) => _CoverGradient(gradient: gradient),
+                      errorWidget: (_, __, ___) =>
+                          _CoverGradient(gradient: gradient),
+                    )
+                  else
+                    _CoverGradient(gradient: gradient),
+                  // Scrim so the overlay pill always reads.
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: <Color>[
+                          Color(0x00000000),
+                          Color(0x59000000),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    left: AppSpacing.sm,
+                    top: AppSpacing.sm,
+                    child: AppPill(
+                      label: 'Sem ${subject.semester}',
+                      color: Colors.black.withValues(alpha: 0.55),
+                      filled: true,
+                    ),
+                  ),
+                  if (subject.hasPapers)
+                    Positioned(
+                      right: AppSpacing.sm,
+                      top: AppSpacing.sm,
+                      child: AppPill(
+                        label: '${subject.papers.length}',
+                        icon: Icons.edit_note_rounded,
+                        color: Colors.white,
+                        filled: true,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.md,
+                  AppSpacing.md,
+                  AppSpacing.md,
+                  AppSpacing.md,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      subject.name,
+                      style: context.tt.titleSmall,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const Spacer(),
+                    Row(
+                      children: <Widget>[
+                        AppIcon(
+                          Icons.layers_rounded,
+                          size: 14,
+                          color: context.muted,
+                        ),
+                        const SizedBox(width: AppSpacing.xs + 1),
+                        Expanded(
+                          child: Text(
+                            '$_itemCount items',
+                            style: context.tt.labelSmall!.copyWith(
+                              color: context.muted,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (subject.code.isNotEmpty)
+                          Text(
+                            subject.code,
+                            style: context.tt.labelSmall!.copyWith(
+                              color: context.muted,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CoverGradient extends StatelessWidget {
+  final List<Color> gradient;
+
+  const _CoverGradient({required this.gradient});
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: gradient,
+        ),
+      ),
+      child: Center(
+        child: AppIcon(
+          Icons.auto_stories_rounded,
+          size: 34,
+          color: Colors.white.withValues(alpha: 0.9),
+        ),
+      ),
+    );
+  }
+}
+
+/// The catalog reuses one placeholder artwork for ~98% of subjects, so using
+/// it as the card cover made every subject look identical. Only genuinely
+/// subject-specific artwork is used now; everything else gets a deterministic
+/// gradient keyed to the subject name.
+String? _meaningfulArtwork(String url) {
+  if (url.isEmpty) return null;
+  final String lower = url.toLowerCase();
+  if (lower.contains('bg.webp') || lower.contains('na.webp')) return null;
+  return url;
 }

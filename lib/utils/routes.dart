@@ -9,6 +9,8 @@ class MyRoutes {
   static String profile = "/myprofile";
   static String chat = "/chat";
   static String search = "/search";
+  static String notifications = "/notifications";
+  static String legal = "/legal";
 
   static String homePage = "/Main";
 }

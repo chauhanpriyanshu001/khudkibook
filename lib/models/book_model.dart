@@ -1,6 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
+import 'package:khudkibook/theme/app_colors.dart';
+
 class BookMaterial {
   final String id;
   final String name;
@@ -90,6 +92,8 @@ class BookMaterial {
         return '📝';
       case 'notes':
         return '📖';
+      case 'solution':
+        return '✅';
       default:
         return '📄';
     }
@@ -105,23 +109,12 @@ class BookMaterial {
         return Icons.edit_note_rounded;
       case 'notes':
         return Icons.sticky_note_2_rounded;
+      case 'solution':
+        return Icons.fact_check_rounded;
       default:
         return Icons.description_rounded;
     }
   }
 
-  Color get typeColor {
-    switch (type) {
-      case 'book':
-        return Colors.blue.shade600;
-      case 'syllabus':
-        return Colors.green.shade600;
-      case 'paper':
-        return Colors.orange.shade700;
-      case 'notes':
-        return Colors.purple.shade600;
-      default:
-        return Colors.teal.shade600;
-    }
-  }
+  Color get typeColor => AppColors.forType(type);
 }

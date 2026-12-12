@@ -219,7 +219,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 AppSpacing.xxl,
               ),
               children: <Widget>[
-                _IdentityCard(profile: _profile, state: state, onEdit: _editProfile),
+                _IdentityCard(
+                    profile: _profile, state: state, onEdit: _editProfile),
                 const SizedBox(height: AppSpacing.xl),
                 const SectionHeader(
                   title: 'Contributions',
@@ -240,14 +241,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         onChanged: (bool value) => themeModel.isDark = value,
                         title: Text('Dark mode', style: context.tt.titleSmall),
                         subtitle: Text(
-                          'Easier on the eyes for late-night revision',
+                          themeModel.isSystem
+                              ? 'Following your device setting'
+                              : 'Easier on the eyes for late-night revision',
                           style: context.tt.bodySmall!
                               .copyWith(color: context.muted),
                         ),
                         secondary: AppIcon(
-                          themeModel.isDark
-                              ? Icons.dark_mode_rounded
-                              : Icons.light_mode_rounded,
+                          switch (themeModel.themeMode) {
+                            ThemeMode.dark => Icons.dark_mode_rounded,
+                            ThemeMode.light => Icons.light_mode_rounded,
+                            ThemeMode.system => Icons.brightness_auto_rounded,
+                          },
                           color: context.muted,
                         ),
                       ),
@@ -255,16 +260,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                 ),
                 const SizedBox(height: AppSpacing.xl),
-                const SectionHeader(
+                SectionHeader(
                   title: 'Notifications',
                   subtitle: 'GTU results, circulars and exam updates.',
+                  actionLabel: 'View all',
+                  onAction: () =>
+                      Navigator.pushNamed(context, MyRoutes.notifications),
                 ),
                 AppCard(
                   padding: EdgeInsets.zero,
                   child: ValueListenableBuilder<bool>(
                     valueListenable:
                         GtuNotificationService.instance.permissionGranted,
-                    builder: (BuildContext context, bool granted, Widget? child) {
+                    builder:
+                        (BuildContext context, bool granted, Widget? child) {
                       return ListTile(
                         leading: AppIcon(
                           granted
@@ -330,6 +339,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         onTap: _sendFeedback,
                       ),
                       const Divider(height: 1),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: AppIcon(
+                          Icons.policy_outlined,
+                          color: context.muted,
+                        ),
+                        title: Text(
+                          'Legal & policies',
+                          style: context.tt.titleSmall,
+                        ),
+                        subtitle: const Text('Terms, privacy and more'),
+                        trailing: const AppIcon(
+                          Icons.chevron_right_rounded,
+                          size: 20,
+                        ),
+                        onTap: () =>
+                            Navigator.pushNamed(context, MyRoutes.legal),
+                      ),
+                      const Divider(height: 1),
                       ListTile(
                         leading: AppIcon(
                           Icons.ios_share_rounded,
@@ -365,8 +393,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 Center(
                   child: Text(
                     'Khudkibook · v2.0.0',
-                    style: context.tt.labelSmall!
-                        .copyWith(color: context.muted),
+                    style:
+                        context.tt.labelSmall!.copyWith(color: context.muted),
                   ),
                 ),
               ],
@@ -497,7 +525,8 @@ class _IdentityCard extends StatelessWidget {
                       name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: context.tt.titleMedium!.copyWith(color: Colors.white),
+                      style:
+                          context.tt.titleMedium!.copyWith(color: Colors.white),
                     ),
                     if (profile?.email.isNotEmpty == true)
                       Text(

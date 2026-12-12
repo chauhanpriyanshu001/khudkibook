@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+
 import 'package:khudkibook/dropdown.dart';
 import 'package:khudkibook/main.dart';
 import 'package:khudkibook/models/user_model.dart';
@@ -7,8 +8,9 @@ import 'package:khudkibook/screens/auth/login_screen.dart';
 import 'package:khudkibook/screens/home/home_screen.dart';
 import 'package:khudkibook/services/auth_service.dart';
 import 'package:khudkibook/services/catalog_service.dart';
+import 'package:khudkibook/theme/app_dimens.dart';
+import 'package:khudkibook/theme/context_ext.dart';
 import 'package:khudkibook/widgets/app_logo.dart';
-import 'package:velocity_x/velocity_x.dart';
 
 class AuthGate extends StatefulWidget {
   const AuthGate({super.key});
@@ -20,8 +22,14 @@ class AuthGate extends StatefulWidget {
 class _AuthGateState extends State<AuthGate> {
   final AuthService _authService = AuthService();
 
-  Future<_ResolvedAuth?> _resolveAuth() async {
-    final profile = await _authService.getCurrentUserProfile();
+  /// The resolution is cached. It used to be created inside `build`, so every
+  /// rebuild (including the ones caused by the splash screen) re-read the
+  /// profile and the branch catalog from disk.
+  Future<_ResolvedAuth?>? _resolution;
+  String? _resolutionUid;
+
+  Future<_ResolvedAuth?> _resolveAuth(String uid) async {
+    final profile = await _authService.getCurrentUserProfile(uid: uid);
     if (profile == null) return null;
     var slug = profile.branchSlug;
     var urlPrefix = '';
@@ -45,28 +53,35 @@ class _AuthGateState extends State<AuthGate> {
   Widget build(BuildContext context) {
     return StreamBuilder<User?>(
       stream: FirebaseAuth.instance.authStateChanges(),
-      builder: (context, snapshot) {
+      builder: (BuildContext context, AsyncSnapshot<User?> snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const _SplashScreen();
         }
-        if (snapshot.hasData) {
+        final User? user = snapshot.data;
+        if (user != null) {
+          if (_resolutionUid != user.uid) {
+            _resolution = null;
+            _resolutionUid = user.uid;
+          }
+          _resolution ??= _resolveAuth(user.uid);
           return FutureBuilder<_ResolvedAuth?>(
-            future: _resolveAuth(),
-            builder: (context, profileSnapshot) {
+            future: _resolution,
+            builder: (
+              BuildContext context,
+              AsyncSnapshot<_ResolvedAuth?> profileSnapshot,
+            ) {
               if (profileSnapshot.connectionState == ConnectionState.waiting) {
                 return const _SplashScreen();
               }
-              final auth = profileSnapshot.data;
+              final _ResolvedAuth? auth = profileSnapshot.data;
               if (auth == null) return const DropDownPage();
-              final profile = auth.profile;
-              if (profile.branch.isNotEmpty &&
-                  profile.semester.isNotEmpty) {
+              final UserProfile profile = auth.profile;
+              if (!profile.needsCompletion) {
                 globalBranch = profile.branch;
                 globalSemester = profile.semester;
-                final slug =
-                    auth.branchSlug.isNotEmpty
-                        ? auth.branchSlug
-                        : 'it';
+                final String slug = auth.branchSlug.isNotEmpty
+                    ? auth.branchSlug
+                    : 'it';
                 globalBranchSlug = slug;
                 return HomeScreen(
                   branch: profile.branch,
@@ -75,9 +90,13 @@ class _AuthGateState extends State<AuthGate> {
                   urlPrefix: auth.urlPrefix,
                 );
               }
-              return const DropDownPage();
+              return DropDownPage(initialProfile: profile);
             },
           );
+        }
+        if (_resolutionUid != null) {
+          _resolution = null;
+          _resolutionUid = null;
         }
         return const LoginScreen();
       },
@@ -91,15 +110,25 @@ class _SplashScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: context.canvas,
       body: Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
-          children: [
+          children: <Widget>[
             const AppLogo(size: 80),
-            const SizedBox(height: 24),
-            'Khudkibook'.text.xl3.bold.color(context.primaryColor).make(),
-            const SizedBox(height: 24),
-            const CircularProgressIndicator(),
+            const SizedBox(height: AppSpacing.xl),
+            Text('Khudkibook', style: context.tt.displaySmall),
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              'Loading your library…',
+              style: context.tt.bodySmall!.copyWith(color: context.muted),
+            ),
+            const SizedBox(height: AppSpacing.xl),
+            const SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2.4),
+            ),
           ],
         ),
       ),

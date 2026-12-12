@@ -58,9 +58,9 @@ class GtuNotificationService {
       await _requestLocalPermission();
       await ensurePermission();
       await _messaging.setForegroundNotificationPresentationOptions(
-        alert: true,
-        badge: true,
-        sound: true,
+        alert: false,
+        badge: false,
+        sound: false,
       );
 
       FirebaseMessaging.onBackgroundMessage(gtuBackgroundMessageHandler);
@@ -155,6 +155,28 @@ class GtuNotificationService {
       });
     } catch (error) {
       debugPrint('Could not save notification token: $error');
+    }
+  }
+
+  Future<void> unregisterToken(String uid) async {
+    String? token = _token;
+    if (token == null || token.isEmpty) {
+      try {
+        token = await _messaging.getToken();
+      } catch (_) {
+        return;
+      }
+    }
+    if (token == null || token.isEmpty) return;
+    _token = null;
+    _uid = null;
+    try {
+      await FirebaseFirestore.instance.collection('users').doc(uid).update({
+        'fcmTokens': FieldValue.arrayRemove(<String>[token]),
+        'notificationEnabled': false,
+      });
+    } catch (_) {
+      return;
     }
   }
 

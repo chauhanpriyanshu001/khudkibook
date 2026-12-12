@@ -6,6 +6,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:provider/provider.dart';
 
+import 'package:khudkibook/clarity/clarity.dart';
 import 'package:khudkibook/firebase_options.dart';
 import 'package:khudkibook/pages2/chg_themes.dart';
 import 'package:khudkibook/pages2/tm.dart';
@@ -13,6 +14,8 @@ import 'package:khudkibook/screens/auth/auth_gate.dart';
 import 'package:khudkibook/screens/auth/login_screen.dart';
 import 'package:khudkibook/screens/auth/register_screen.dart';
 import 'package:khudkibook/screens/home/home_screen.dart';
+import 'package:khudkibook/screens/legal/legal_screen.dart';
+import 'package:khudkibook/screens/notifications/notifications_screen.dart';
 import 'package:khudkibook/services/ad_service.dart';
 import 'package:khudkibook/services/catalog_update_service.dart';
 import 'package:khudkibook/services/download_controller.dart';
@@ -30,13 +33,9 @@ String globalBranchSlug = 'it';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  if (kIsWeb) {
-    await Firebase.initializeApp(
-      options: DefaultFirebaseOptions.currentPlatform,
-    );
-  } else {
-    await Firebase.initializeApp();
-  }
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
   if (!kIsWeb) {
     await GtuNotificationService.instance.initialize();
     FirebaseAuth.instance.authStateChanges().listen((User? user) {
@@ -47,7 +46,11 @@ Future<void> main() async {
   }
   await AdService().initialize();
   await DownloadController.instance.initialize();
-  runApp(const MyApp());
+  runWithClarity(
+    app: const MyApp(),
+    projectId: 'zk2jge6kfy',
+    debug: kDebugMode,
+  );
 }
 
 class MyApp extends StatefulWidget {
@@ -105,7 +108,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
             debugShowCheckedModeBanner: false,
             theme: AppTheme.light(),
             darkTheme: AppTheme.dark(),
-            themeMode: themeModel.isDark ? ThemeMode.dark : ThemeMode.light,
+            themeMode: themeModel.themeMode,
             initialRoute: MyRoutes.authRoute,
             routes: <String, WidgetBuilder>{
               MyRoutes.authRoute: (BuildContext context) => const AuthGate(),
@@ -116,6 +119,9 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
               MyRoutes.chgTheme: (BuildContext context) => const ChgTheme(),
               MyRoutes.homeRoute: (BuildContext context) => const HomeRoute(),
               MyRoutes.homePage: (BuildContext context) => const HomeRoute(),
+              MyRoutes.notifications: (BuildContext context) =>
+                  const NotificationsScreen(),
+              MyRoutes.legal: (BuildContext context) => const LegalScreen(),
             },
           );
         },

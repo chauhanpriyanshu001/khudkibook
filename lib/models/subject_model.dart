@@ -27,6 +27,7 @@ class Subject {
   final List<SubjectItem> books;
   final List<SubjectItem> gujaratiBooks;
   final List<SubjectItem> papers;
+  final List<SubjectItem> solutions;
   final SubjectItem? syllabus;
 
   const Subject({
@@ -41,21 +42,32 @@ class Subject {
     required this.books,
     required this.gujaratiBooks,
     required this.papers,
+    this.solutions = const <SubjectItem>[],
     required this.syllabus,
   });
 
   bool get hasBooks => books.isNotEmpty;
   bool get hasGujaratiBooks => gujaratiBooks.isNotEmpty;
   bool get hasPapers => papers.isNotEmpty;
+  bool get hasSolutions => solutions.isNotEmpty;
   bool get hasSyllabus => syllabus != null;
 
   /// Builds a [BookMaterial] for an item so the existing download / view /
   /// ads flow (BookDetailScreen) can be reused.
   BookMaterial toMaterial(SubjectItem item, String type) {
     final isPaper = type == 'paper';
+    final String materialName;
+    if (isPaper) {
+      materialName = '$name - ${item.label}';
+    } else if (type == 'syllabus') {
+      final String codePart = code.isEmpty ? '' : ' ($code)';
+      materialName = '$name Syllabus$codePart';
+    } else {
+      materialName = item.label;
+    }
     return BookMaterial(
       id: '${branchSlug}_${semester}_${name}_$type',
-      name: isPaper ? '$name - ${item.label}' : item.label,
+      name: materialName,
       branch: branchName,
       semester: semester,
       subject: name,

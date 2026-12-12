@@ -1,28 +1,31 @@
-import 'package:khudkibook/pages2/tp.dart';
-// ignore: unused_import
-import 'package:provider/provider.dart';
-
 import 'package:flutter/material.dart';
+import 'package:khudkibook/pages2/tp.dart';
 
 class ThemeModel extends ChangeNotifier {
-  bool _isDark = false;
+  ThemeMode _themeMode = ThemeMode.system;
   ThemePreferences _preferences = ThemePreferences();
-  bool get isDark => _isDark;
 
   ThemeModel() {
-    _isDark = false;
     _preferences = ThemePreferences();
     getPreferences();
   }
 
-  getPreferences() async {
-    _isDark = await _preferences.getTheme();
+  ThemeMode get themeMode => _themeMode;
+  bool get isDark => _themeMode == ThemeMode.dark;
+  bool get isSystem => _themeMode == ThemeMode.system;
+
+  Future<void> getPreferences() async {
+    _themeMode = await _preferences.getTheme();
+    notifyListeners();
+  }
+
+  set themeMode(ThemeMode value) {
+    _themeMode = value;
+    _preferences.setTheme(value);
     notifyListeners();
   }
 
   set isDark(bool value) {
-    _isDark = value;
-    _preferences.setTheme(value);
-    notifyListeners();
+    themeMode = value ? ThemeMode.dark : ThemeMode.light;
   }
 }

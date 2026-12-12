@@ -3,29 +3,32 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'package:khudkibook/models/book_model.dart';
+import 'package:khudkibook/models/contribution.dart';
 import 'package:khudkibook/models/subject_model.dart';
 import 'package:khudkibook/screens/books/book_detail_screen.dart';
+import 'package:khudkibook/services/contributions_repository.dart';
+import 'package:khudkibook/services/contributions_service.dart';
 import 'package:khudkibook/state/app_state.dart';
 import 'package:khudkibook/theme/app_colors.dart';
 import 'package:khudkibook/theme/app_dimens.dart';
 import 'package:khudkibook/theme/context_ext.dart';
 import 'package:khudkibook/widgets/empty_state.dart';
 import 'package:khudkibook/widgets/ui.dart';
+import 'package:khudkibook/widgets/app_icon.dart';
 
 /// Everything for one subject, grouped by material type.
 ///
-/// Before: one long scroll mixing books, Gujarati books, papers and syllabus,
-/// so finding "last year's paper" meant scanning the whole page.
-/// After: a sticky, collapsing header with the cover and a tab bar per
-/// material type — chunking + progressive disclosure. A save (pin) action
-/// lives in the header, and switching subject or semester never needs a trip
-/// back to Home.
+/// Fix in this pass: the cover header and the tab bar were drawn in the same
+/// space, so the pills ran straight through the tab labels. The header now
+/// reserves the tab bar's height, and the tab bar sits on its own opaque
+/// surface so it stays readable over any cover art.
 class SubjectDetailScreen extends StatefulWidget {
   final Subject subject;
   final List<Subject> semesterSubjects;
   final List<String> availableSemesters;
   final ValueChanged<String>? onSemesterSelected;
   final int initialTab;
+  final ContributionsRepository? contributionsRepository;
 
   const SubjectDetailScreen({
     super.key,
@@ -34,6 +37,7 @@ class SubjectDetailScreen extends StatefulWidget {
     this.availableSemesters = const <String>[],
     this.onSemesterSelected,
     this.initialTab = 0,
+    this.contributionsRepository,
   });
 
   @override
@@ -41,7 +45,12 @@ class SubjectDetailScreen extends StatefulWidget {
 }
 
 class _SubjectDetailScreenState extends State<SubjectDetailScreen> {
+  static const double _tabBarHeight = 50;
+
   late Subject _subject = widget.subject;
+
+  late final ContributionsRepository _contributions =
+      widget.contributionsRepository ?? ContributionsService();
 
   List<_MaterialGroup> get _groups {
     final List<_MaterialGroup> groups = <_MaterialGroup>[];
@@ -66,11 +75,26 @@ class _SubjectDetailScreenState extends State<SubjectDetailScreen> {
         items: _subject.papers,
       ));
     }
+    if (_subject.hasSolutions) {
+      groups.add(_MaterialGroup(
+        label: 'Solutions',
+        type: 'solution',
+        items: _subject.solutions,
+      ));
+    }
     if (_subject.hasGujaratiBooks) {
       groups.add(_MaterialGroup(
         label: 'Gujarati',
         type: 'book',
         items: _subject.gujaratiBooks,
+      ));
+    }
+    if (_subject.code.trim().isNotEmpty) {
+      groups.add(const _MaterialGroup(
+        label: 'Shared',
+        type: 'notes',
+        items: <SubjectItem>[],
+        isContributions: true,
       ));
     }
     return groups;
@@ -83,6 +107,32 @@ class _SubjectDetailScreenState extends State<SubjectDetailScreen> {
       MaterialPageRoute<void>(
         builder: (_) => BookDetailScreen(material: material),
       ),
+    );
+  }
+
+  Widget _viewFor(_MaterialGroup group) {
+    if (group.isContributions) {
+      return _ContributionsTab(
+        repository: _contributions,
+        subjectCode: _subject.code,
+        subject: _subject,
+      );
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.all(AppSpacing.lg),
+      itemCount: group.items.length,
+      separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.md),
+      itemBuilder: (BuildContext context, int index) {
+        final SubjectItem item = group.items[index];
+        return AppEntrance(
+          index: index,
+          child: _MaterialTile(
+            label: item.label,
+            type: group.type,
+            onTap: () => _openMaterial(item, group.type),
+          ),
+        );
+      },
     );
   }
 
@@ -102,7 +152,7 @@ class _SubjectDetailScreenState extends State<SubjectDetailScreen> {
     showAppSnack(
       context,
       saved ? 'Pinned to your home screen' : 'Removed from saved',
-      icon: saved ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+      icon: saved ? Icons.bookmark_added_rounded : Icons.bookmark_remove_rounded,
     );
   }
 
@@ -131,7 +181,8 @@ class _SubjectDetailScreenState extends State<SubjectDetailScreen> {
                   title: Text(s.name, style: context.tt.titleSmall),
                   subtitle: s.code.isEmpty ? null : Text(s.code),
                   trailing: s.id == _subject.id
-                      ? Icon(Icons.check_rounded, color: context.cs.primary)
+                      ? AppIcon(Icons.check_circle_rounded,
+                          color: context.cs.primary)
                       : null,
                   onTap: () => Navigator.pop(context, s),
                 ),
@@ -156,7 +207,7 @@ class _SubjectDetailScreenState extends State<SubjectDetailScreen> {
       return Scaffold(
         appBar: AppBar(title: Text(_subject.name)),
         body: AppEmptyState(
-          icon: Icons.inbox_outlined,
+          icon: Icons.inbox_rounded,
           title: 'No materials for this subject yet',
           subtitle:
               'Nothing has been published for ${_subject.name}. Try another '
@@ -183,74 +234,83 @@ class _SubjectDetailScreenState extends State<SubjectDetailScreen> {
             return <Widget>[
               SliverAppBar(
                 pinned: true,
-                expandedHeight: 230,
-                title: innerScrolled
-                    ? Text(
-                        _subject.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      )
-                    : null,
+                // Cover art + the space the tab bar occupies, so the two never
+                // land on top of each other.
+                expandedHeight: 248 + _tabBarHeight,
+                foregroundColor: Colors.white,
+                backgroundColor: context.cs.surface,
+                surfaceTintColor: Colors.transparent,
+                title: AnimatedOpacity(
+                  duration: AppMotion.fast,
+                  opacity: innerScrolled ? 1 : 0,
+                  child: Text(
+                    _subject.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.tt.titleMedium,
+                  ),
+                ),
                 actions: <Widget>[
                   IconButton(
                     tooltip: isSaved ? 'Unpin subject' : 'Pin to home',
-                    icon: Icon(
-                      isSaved
-                          ? Icons.push_pin_rounded
-                          : Icons.push_pin_outlined,
+                    icon: AnimatedSwitcher(
+                      duration: AppMotion.fast,
+                      transitionBuilder: (Widget c, Animation<double> a) =>
+                          ScaleTransition(scale: a, child: c),
+                      child: AppIcon(
+                        isSaved
+                            ? Icons.bookmark_rounded
+                            : Icons.bookmark_border_rounded,
+                        key: ValueKey<bool>(isSaved),
+                      ),
                     ),
                     onPressed: _toggleSaved,
                   ),
                   if (widget.semesterSubjects.length > 1)
                     IconButton(
                       tooltip: 'Switch subject',
-                      icon: const Icon(Icons.swap_horiz_rounded),
+                      icon: const AppIcon(Icons.swap_horizontal_circle_rounded),
                       onPressed: _pickSubject,
                     ),
                 ],
                 flexibleSpace: FlexibleSpaceBar(
-                  background: _SubjectHeader(subject: _subject),
+                  background: _SubjectHeader(
+                    subject: _subject,
+                    bottomInset: _tabBarHeight + AppSpacing.lg,
+                  ),
                 ),
-                bottom: TabBar(
-                  isScrollable: groups.length > 3,
-                  tabAlignment:
-                      groups.length > 3 ? TabAlignment.start : TabAlignment.fill,
-                  labelColor: context.cs.primary,
-                  unselectedLabelColor: context.muted,
-                  indicatorColor: context.cs.primary,
-                  indicatorSize: TabBarIndicatorSize.label,
-                  labelStyle: context.tt.labelLarge,
-                  tabs: groups
-                      .map(
-                        (_MaterialGroup g) => Tab(
-                          text: '${g.label} (${g.items.length})',
-                        ),
-                      )
-                      .toList(),
+                bottom: PreferredSize(
+                  preferredSize: const Size.fromHeight(_tabBarHeight),
+                  child: Container(
+                    height: _tabBarHeight,
+                    width: double.infinity,
+                    color: context.cs.surface,
+                    child: TabBar(
+                      isScrollable: groups.length > 3,
+                      tabAlignment: groups.length > 3
+                          ? TabAlignment.start
+                          : TabAlignment.fill,
+                      labelColor: context.cs.primary,
+                      unselectedLabelColor: context.muted,
+                      indicatorColor: context.cs.primary,
+                      indicatorSize: TabBarIndicatorSize.label,
+                      labelStyle: context.tt.labelLarge,
+                      tabs: groups
+                          .map(
+                            (_MaterialGroup g) => Tab(
+                              text: g.isContributions
+                                  ? g.label
+                                  : '${g.label} (${g.items.length})',
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  ),
                 ),
               ),
             ];
           },
-          body: TabBarView(
-            children: groups
-                .map(
-                  (_MaterialGroup g) => ListView.separated(
-                    padding: const EdgeInsets.all(AppSpacing.lg),
-                    itemCount: g.items.length,
-                    separatorBuilder: (_, __) =>
-                        const SizedBox(height: AppSpacing.md),
-                    itemBuilder: (BuildContext context, int index) {
-                      final SubjectItem item = g.items[index];
-                      return _MaterialTile(
-                        label: item.label,
-                        type: g.type,
-                        onTap: () => _openMaterial(item, g.type),
-                      );
-                    },
-                  ),
-                )
-                .toList(),
-          ),
+          body: TabBarView(children: groups.map(_viewFor).toList()),
         ),
         bottomNavigationBar: widget.availableSemesters.length > 1 &&
                 widget.onSemesterSelected != null
@@ -279,18 +339,21 @@ class _MaterialGroup {
   final String label;
   final String type;
   final List<SubjectItem> items;
+  final bool isContributions;
 
   const _MaterialGroup({
     required this.label,
     required this.type,
     required this.items,
+    this.isContributions = false,
   });
 }
 
 class _SubjectHeader extends StatelessWidget {
   final Subject subject;
+  final double bottomInset;
 
-  const _SubjectHeader({required this.subject});
+  const _SubjectHeader({required this.subject, this.bottomInset = 0});
 
   @override
   Widget build(BuildContext context) {
@@ -301,6 +364,7 @@ class _SubjectHeader extends StatelessWidget {
           CachedNetworkImage(
             imageUrl: subject.imageUrl,
             fit: BoxFit.cover,
+            fadeInDuration: AppMotion.base,
             placeholder: (_, __) =>
                 GradientCover(seed: subject.name, radius: 0),
             errorWidget: (_, __, ___) =>
@@ -315,8 +379,9 @@ class _SubjectHeader extends StatelessWidget {
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               colors: <Color>[
-                Colors.black.withValues(alpha: 0.15),
-                Colors.black.withValues(alpha: 0.75),
+                Colors.black.withValues(alpha: 0.45),
+                Colors.black.withValues(alpha: 0.20),
+                Colors.black.withValues(alpha: 0.80),
               ],
             ),
           ),
@@ -325,13 +390,14 @@ class _SubjectHeader extends StatelessWidget {
         Positioned(
           left: AppSpacing.lg,
           right: AppSpacing.lg,
-          bottom: AppSpacing.xl,
+          bottom: bottomInset,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               Text(
                 subject.name,
-                maxLines: 3,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: context.tt.headlineSmall!.copyWith(
                   color: Colors.white,
@@ -392,10 +458,17 @@ class _MaterialTile extends StatelessWidget {
             width: 44,
             height: 44,
             decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.14),
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: <Color>[
+                  color.withValues(alpha: 0.26),
+                  color.withValues(alpha: 0.10),
+                ],
+              ),
               borderRadius: AppRadius.all(AppRadius.sm),
             ),
-            child: Icon(AppColors.iconForType(type), color: color, size: 22),
+            child: AppIcon(AppColors.iconForType(type), color: color, size: 22),
           ),
           const SizedBox(width: AppSpacing.lg),
           Expanded(
@@ -404,12 +477,117 @@ class _MaterialTile extends StatelessWidget {
               style: context.tt.titleSmall,
             ),
           ),
-          Icon(
-            Icons.chevron_right_rounded,
+          AppIcon(
+            Icons.arrow_forward_ios_rounded,
+            size: 14,
             color: context.muted,
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Approved student uploads for this subject, read live from Firestore.
+class _ContributionsTab extends StatelessWidget {
+  final ContributionsRepository repository;
+  final String subjectCode;
+  final Subject subject;
+
+  const _ContributionsTab({
+    required this.repository,
+    required this.subjectCode,
+    required this.subject,
+  });
+
+  String _materialType(Contribution contribution) {
+    switch (contribution.type) {
+      case ContributionType.pyq:
+        return 'paper';
+      case ContributionType.paperSolution:
+        return 'notes';
+      default:
+        return contribution.type.key;
+    }
+  }
+
+  Future<void> _open(BuildContext context, Contribution contribution) async {
+    final String url = await repository.downloadUrlFor(contribution);
+    if (!context.mounted) return;
+    if (url.isEmpty) {
+      showAppSnack(
+        context,
+        'This file is not available yet.',
+        icon: Icons.error_outline_rounded,
+        accent: AppColors.danger,
+      );
+      return;
+    }
+    Navigator.push<void>(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => BookDetailScreen(
+          material: BookMaterial(
+            id: contribution.id,
+            name: contribution.title.isNotEmpty
+                ? contribution.title
+                : contribution.type.label,
+            branch: contribution.branch,
+            semester: contribution.sem,
+            subject: subject.name,
+            type: _materialType(contribution),
+            description: contribution.description,
+            downloadUrl: url,
+            viewUrl: url,
+            size: contribution.readableSize,
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<List<Contribution>>(
+      stream: repository.watchApprovedForSubject(subjectCode),
+      builder: (BuildContext context, AsyncSnapshot<List<Contribution>> snap) {
+        if (snap.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snap.hasError) {
+          return const AppEmptyState(
+            icon: Icons.cloud_off_rounded,
+            title: 'Could not load shared material',
+            subtitle: 'Check your connection and try again.',
+          );
+        }
+        final List<Contribution> items = snap.data ?? const <Contribution>[];
+        if (items.isEmpty) {
+          return const AppEmptyState(
+            icon: Icons.share_rounded,
+            title: 'No shared material yet',
+            subtitle: 'Approved student uploads for this subject show here.',
+          );
+        }
+        return ListView.separated(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          itemCount: items.length,
+          separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.md),
+          itemBuilder: (BuildContext context, int index) {
+            final Contribution contribution = items[index];
+            return AppEntrance(
+              index: index,
+              child: _MaterialTile(
+                label: contribution.title.isNotEmpty
+                    ? contribution.title
+                    : contribution.type.label,
+                type: _materialType(contribution),
+                onTap: () => _open(context, contribution),
+              ),
+            );
+          },
+        );
+      },
     );
   }
 }

@@ -3,16 +3,22 @@ import 'package:google_fonts/google_fonts.dart';
 
 /// Two-font system:
 /// * **Outfit** for display / headings — geometric, friendly, high impact.
+///   The exact face used by khudkibook.in, so the app and the website look
+///   like the same product.
 /// * **Inter** for body & UI — designed for small sizes and long reading.
 ///
-/// The old app used `Pridi` for *everything*, including 11px labels, which
-/// hurt legibility. Pairing a display face with a UI face gives hierarchy
-/// without shouting.
+/// Both faces are bundled in `assets/fonts/`, which means they render on the
+/// very first frame instead of being fetched from the network at runtime
+/// (google_fonts only hits the network for variants we did not ship).
 class AppTypography {
   const AppTypography._();
 
-  static TextTheme build({required Color onSurface}) {
-    final TextStyle display = GoogleFonts.outfit(color: onSurface);
+  static TextTheme build({
+    required Color onSurface,
+    Color? headingColor,
+  }) {
+    final TextStyle display =
+        GoogleFonts.outfit(color: headingColor ?? onSurface);
     final TextStyle body = GoogleFonts.inter(color: onSurface);
 
     TextStyle d(double size, FontWeight weight, {double? height, double? ls}) =>
@@ -32,9 +38,9 @@ class AppTypography {
         );
 
     return TextTheme(
-      displayLarge: d(40, FontWeight.w700, height: 1.1, ls: -1.0),
-      displayMedium: d(34, FontWeight.w700, height: 1.12, ls: -0.8),
-      displaySmall: d(30, FontWeight.w700, height: 1.15, ls: -0.6),
+      displayLarge: d(44, FontWeight.w700, height: 1.06, ls: -1.2),
+      displayMedium: d(36, FontWeight.w700, height: 1.1, ls: -1.0),
+      displaySmall: d(31, FontWeight.w700, height: 1.14, ls: -0.7),
       headlineLarge: d(28, FontWeight.w700, height: 1.18, ls: -0.5),
       headlineMedium: d(24, FontWeight.w700, height: 1.2, ls: -0.4),
       headlineSmall: d(21, FontWeight.w700, height: 1.22, ls: -0.3),
@@ -47,6 +53,29 @@ class AppTypography {
       labelLarge: b(14.5, FontWeight.w600, height: 1.2, ls: 0.1),
       labelMedium: b(12.5, FontWeight.w600, height: 1.2, ls: 0.1),
       labelSmall: b(11, FontWeight.w600, height: 1.2, ls: 0.2),
+    );
+  }
+
+  /// Display face, exposed for one-off hero copy that needs the brand voice
+  /// without living in the [TextTheme] slots.
+  static TextStyle display(
+    BuildContext context, {
+    double size = 28,
+    FontWeight weight = FontWeight.w700,
+    Color? color,
+    double? height,
+    double? letterSpacing,
+  }) {
+    final ThemeData theme = Theme.of(context);
+    final Color defaultColor = theme.brightness == Brightness.light
+        ? theme.colorScheme.primary
+        : theme.colorScheme.onSurface;
+    return GoogleFonts.outfit(
+      color: color ?? defaultColor,
+      fontSize: size,
+      fontWeight: weight,
+      height: height,
+      letterSpacing: letterSpacing,
     );
   }
 }

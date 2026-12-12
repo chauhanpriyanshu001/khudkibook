@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:khudkibook/widget/theme.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:khudkibook/theme/app_theme.dart';
 import 'package:khudkibook/widgets/confirm_bottom_sheet.dart';
-import 'package:velocity_x/velocity_x.dart';
 
 void main() {
   Future<void> confirmDelete(BuildContext context) async {
@@ -23,7 +23,7 @@ void main() {
     await tester.pumpWidget(
       Builder(
         builder: (context) => MaterialApp(
-          theme: MyTheme.lightTheme(context),
+          theme: AppTheme.light(),
           home: Scaffold(
             body: Builder(
               builder: (context) => RefreshIndicator(
@@ -36,8 +36,10 @@ void main() {
                   itemBuilder: (context, index) => Card(
                     margin: EdgeInsets.zero,
                     child: ListTile(
-                      title:
-                          'book.pdf'.text.bold.color(context.primaryColor).make(),
+                      title: Text(
+                        'book.pdf',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -63,13 +65,19 @@ void main() {
       ),
     );
     await tester.pump();
+    await tester.runAsync(() => GoogleFonts.pendingFonts());
+    await tester.pump();
 
     await tester.tap(find.byTooltip('Delete'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('Delete download?'), findsOneWidget);
 
     await tester.tap(find.text('Delete').last);
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump(const Duration(milliseconds: 350));
 
     expect(tester.takeException(), isNull);
 

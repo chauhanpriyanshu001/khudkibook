@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:khudkibook/theme/app_colors.dart';
 import 'package:khudkibook/theme/app_dimens.dart';
 import 'package:khudkibook/theme/context_ext.dart';
+import 'package:khudkibook/widgets/app_icon.dart';
 
 /// Empty states explain *why* the screen is empty and always offer the next
 /// step. A dead end is a design bug.
@@ -50,7 +51,7 @@ class AppEmptyState extends StatelessWidget {
                   ],
                 ),
               ),
-              child: Icon(icon, size: 44, color: context.cs.primary),
+              child: AppIcon(icon, size: 44, color: context.cs.primary),
             ),
             const SizedBox(height: AppSpacing.xl),
             Text(
@@ -70,7 +71,7 @@ class AppEmptyState extends StatelessWidget {
               const SizedBox(height: AppSpacing.xl),
               FilledButton.icon(
                 onPressed: onAction,
-                icon: Icon(actionIcon),
+                icon: AppIcon(actionIcon),
                 label: Text(actionLabel!),
               ),
             ],
@@ -155,7 +156,7 @@ class AppInlineNotice extends StatelessWidget {
       ),
       child: Row(
         children: <Widget>[
-          Icon(icon, size: 18, color: c),
+          AppIcon(icon, size: 18, color: c),
           const SizedBox(width: AppSpacing.md),
           Expanded(
             child: Text(message, style: context.tt.bodySmall),
