@@ -1,12 +1,3 @@
-fun namespaceFromManifest(project: Project): String? {
-    val manifestFile = project.file("src/main/AndroidManifest.xml")
-    if (!manifestFile.exists()) return null
-    return Regex("""package\s*=\s*"([^"]+)"""")
-        .find(manifestFile.readText())
-        ?.groupValues
-        ?.get(1)
-}
-
 allprojects {
     repositories {
         google()
@@ -16,15 +7,7 @@ allprojects {
 
 subprojects {
     afterEvaluate {
-        if (project.hasProperty("android")) {
-            val androidExtension = project.extensions.findByName("android")
-            if (androidExtension is com.android.build.gradle.BaseExtension) {
-                androidExtension.compileSdkVersion(36)
-                if (androidExtension.namespace.isNullOrBlank()) {
-                    androidExtension.namespace = namespaceFromManifest(project) ?: project.group.toString()
-                }
-            }
-        }
+        extensions.findByType(com.android.build.api.dsl.CommonExtension::class.java)?.compileSdk = 36
     }
 }
 
