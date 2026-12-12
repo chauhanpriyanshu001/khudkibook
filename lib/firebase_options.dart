@@ -13,7 +13,6 @@ class DefaultFirebaseOptions {
       case TargetPlatform.android:
         return android;
       case TargetPlatform.iOS:
-        return ios;
       case TargetPlatform.macOS:
         return ios;
       case TargetPlatform.windows:
@@ -32,30 +31,29 @@ class DefaultFirebaseOptions {
   }
 
   static const FirebaseOptions android = FirebaseOptions(
-    apiKey: 'AIzaSyAvxQELLPxndMxB1ZkjNpLe9VMIVJt4DBk',
-    appId: '1:588851291104:android:8b86c7f607f4e17c62c185',
-    messagingSenderId: '588851291104',
-    projectId: 'khudkibook-cb820',
-    storageBucket: 'khudkibook-cb820.appspot.com',
+    apiKey: 'AIzaSyAJ8t-KI6UFw2nNCF5ORo0FsDQyxELD4-M',
+    appId: '1:545584931269:android:a84cee0a9ac3b96de82bac',
+    messagingSenderId: '545584931269',
+    projectId: 'khudkibook-7c412',
+    storageBucket: 'khudkibook-7c412.firebasestorage.app',
   );
 
   static const FirebaseOptions ios = FirebaseOptions(
-    apiKey: 'AIzaSyDy1ETGaBoj5Z8D3se-_o27-0mU1a3yJXk',
-    appId: '1:588851291104:ios:dc83791087b07e1562c185',
-    messagingSenderId: '588851291104',
-    projectId: 'khudkibook-cb820',
-    storageBucket: 'khudkibook-cb820.appspot.com',
-    iosClientId: '588851291104-v983sdkmo9c4ibojlq8du8d5hf7ujj4g.apps.googleusercontent.com',
+    apiKey: 'AIzaSyCP1v8lNOY4apzelmld39-pAfLkaa8CkJM',
+    appId: '1:545584931269:ios:ee158531d8da8825e82bac',
+    messagingSenderId: '545584931269',
+    projectId: 'khudkibook-7c412',
+    storageBucket: 'khudkibook-7c412.firebasestorage.app',
     iosBundleId: 'web.app.khudkibook',
   );
 
   static const FirebaseOptions web = FirebaseOptions(
-    apiKey: 'AIzaSyB8HpVVtPiXSDifDn0iM5w5GXBCQmu-QD0',
-    appId: '1:588851291104:web:98d147fb6dcd9bf862c185',
-    messagingSenderId: '588851291104',
-    projectId: 'khudkibook-cb820',
-    authDomain: 'khudkibook-cb820.firebaseapp.com',
-    storageBucket: 'khudkibook-cb820.appspot.com',
-    measurementId: 'G-C129MXKRC8',
+    apiKey: 'AIzaSyCOtzUhhTUVpFcieuCNWJ1F6IG4uyM5D8I',
+    appId: '1:545584931269:web:bce2eda6f613007ae82bac',
+    messagingSenderId: '545584931269',
+    projectId: 'khudkibook-7c412',
+    authDomain: 'khudkibook-7c412.firebaseapp.com',
+    storageBucket: 'khudkibook-7c412.firebasestorage.app',
+    measurementId: 'G-W3YGP01PX3',
   );
 }

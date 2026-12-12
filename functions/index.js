@@ -276,3 +276,59 @@ exports.sendGtuNotification = onDocumentCreated(
     });
   },
 );
+
+exports.awardMaterialReward = onDocumentCreated(
+  {
+    document: 'materialActivity/{activityId}',
+    region: 'asia-south1',
+  },
+  async event => {
+    const snap = event.data;
+    if (!snap) return;
+    const data = snap.data() || {};
+    const uid = data.uid;
+    if (typeof uid !== 'string' || !uid) return;
+    if (data.kind !== 'view' && data.kind !== 'download') return;
+
+    const activityId = event.params.activityId;
+    const grantRef = db.collection('rewardGrants').doc('material_' + activityId);
+    const counterRef = db.collection('materialActivityCounters').doc(uid);
+    const ledgerRef = db.collection('pointTransactions').doc('material_' + activityId);
+    const userRef = db.collection('users').doc(uid);
+
+    await db.runTransaction(async transaction => {
+      const grant = await transaction.get(grantRef);
+      if (grant.exists) return;
+
+      const counter = await transaction.get(counterRef);
+      const previous = counter.exists ? Number(counter.data().count || 0) : 0;
+      const count = previous + 1;
+
+      transaction.set(counterRef, {
+        uid,
+        count,
+        updatedAt: FieldValue.serverTimestamp(),
+      }, {merge: true});
+
+      if (count % 3 !== 0) return;
+
+      transaction.set(grantRef, {
+        uid,
+        activityId,
+        count,
+        awardedAt: FieldValue.serverTimestamp(),
+      });
+      transaction.set(ledgerRef, {
+        uid,
+        type: 'earned',
+        amount: 1,
+        source: 'material_activity',
+        activityId,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      transaction.set(userRef, {
+        points: FieldValue.increment(1),
+      }, {merge: true});
+    });
+  },
+);

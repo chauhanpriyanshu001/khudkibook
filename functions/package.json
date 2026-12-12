@@ -3,6 +3,9 @@
   "description": "Deletes abusive chat messages that slipped past the app and the rules",
   "private": true,
   "main": "index.js",
+  "scripts": {
+    "backfill:storage-metadata": "node backfill-contribution-metadata.js"
+  },
   "engines": {
     "node": "22"
   },

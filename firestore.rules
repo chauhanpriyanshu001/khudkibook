@@ -19,6 +19,10 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function rewardData(rewardId) {
+      return get(/databases/$(database)/documents/rewards/$(rewardId)).data;
+    }
+
     // A moderator is either a document in `admins` (web admin panel) or a
     // profile with `isAdmin: true` (mobile app). Supporting both keeps the two
     // clients on the same project.
@@ -54,6 +58,57 @@ service cloud.firestore {
       return changedKeys().hasOnly(allowed);
     }
 
+    function allowedReactionKeys() {
+      return ['like', 'love', 'help'];
+    }
+
+    function reactionMapAfter() {
+      return request.resource.data.get('reactions', {});
+    }
+
+    function reactionMapBefore() {
+      return resource.data.get('reactions', {});
+    }
+
+    function reactionSame(key) {
+      return reactionMapAfter().get(key, []).toSet()
+        == reactionMapBefore().get(key, []).toSet();
+    }
+
+    function reactionUnchangedExcept(key) {
+      return (key == 'like' || reactionSame('like'))
+        && (key == 'love' || reactionSame('love'))
+        && (key == 'help' || reactionSame('help'));
+    }
+
+    function reactionAdded(key) {
+      return reactionMapAfter().get(key, []).toSet()
+          .difference(reactionMapBefore().get(key, []).toSet())
+          == [request.auth.uid].toSet()
+        && reactionMapBefore().get(key, []).toSet()
+          .difference(reactionMapAfter().get(key, []).toSet()).size() == 0
+        && reactionUnchangedExcept(key);
+    }
+
+    function reactionRemoved(key) {
+      return reactionMapBefore().get(key, []).toSet()
+          .difference(reactionMapAfter().get(key, []).toSet())
+          == [request.auth.uid].toSet()
+        && reactionMapAfter().get(key, []).toSet()
+          .difference(reactionMapBefore().get(key, []).toSet()).size() == 0
+        && reactionUnchangedExcept(key);
+    }
+
+    function reactionChangeValid() {
+      return reactionMapAfter().keys().hasOnly(allowedReactionKeys())
+        && reactionMapBefore().keys().hasOnly(allowedReactionKeys())
+        && (
+          reactionAdded('like') || reactionRemoved('like')
+          || reactionAdded('love') || reactionRemoved('love')
+          || reactionAdded('help') || reactionRemoved('help')
+        );
+    }
+
     function isShortText(value, max) {
       return value is string && value.size() > 0 && value.size() <= max;
     }
@@ -78,7 +133,14 @@ service cloud.firestore {
       // app creates its own profile while the address is still unverified.
       allow create: if isOwner(userId)
         && request.resource.data.get('isAdmin', false) == false
-        && request.resource.data.email is string;
+        && request.resource.data.email is string
+        && request.resource.data.keys().hasOnly(
+          ['username', 'email', 'university', 'course', 'branch', 'branchSlug',
+           'semester', 'enrollmentNumber', 'admissionYear', 'programTypeCode',
+           'college', 'datetime', 'isAdmin'])
+        && request.resource.data.get('points', 0) == 0
+        && request.resource.data.get('contributionsCount', 0) == 0
+        && request.resource.data.get('badges', []).size() == 0;
 
       // A student edits their academic profile. Points may only go down (that
       // is how a reward is paid for); the moderator fields are off limits.
@@ -90,7 +152,8 @@ service cloud.firestore {
             onlyChanged(
               ['displayName', 'college', 'username', 'university', 'course',
                'courseName', 'branch', 'branchName', 'branchSlug', 'semester',
-               'semesterName', 'homepage', 'datetime', 'fcmTokens',
+               'semesterName', 'homepage', 'enrollmentNumber', 'admissionYear',
+               'programTypeCode', 'datetime', 'fcmTokens',
                'notificationEnabled'])
             || (onlyChanged(['points'])
               && request.resource.data.get('points', 0)
@@ -154,12 +217,15 @@ service cloud.firestore {
 
         allow update: if isSignedIn()
           && (
-            onlyChanged(['reactions'])
+            reactionChangeValid()
             || onlyChanged(['replyCount'])
             || (resource.data.userId == request.auth.uid
               && request.resource.data.get('isDeleted', false) == true
               && onlyChanged(['isDeleted', 'deletedBy']))
             || (resource.data.userId == request.auth.uid
+              && !isChatBanned()
+              && isShortText(request.resource.data.text, 1000)
+              && isCleanText(request.resource.data.text)
               && onlyChanged(['text']))
           )
           || isAdmin();
@@ -268,6 +334,24 @@ service cloud.firestore {
           && resource.data.status == 'pending');
     }
 
+    match /materialActivity/{activityId} {
+      allow read: if isAdmin()
+        || (isSignedIn() && resource.data.uid == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && activityId == request.auth.uid + '_' + request.resource.data.materialKey
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.materialKey is string
+        && request.resource.data.materialKey.size() > 0
+        && request.resource.data.materialKey.size() <= 300
+        && request.resource.data.kind in ['view', 'download']
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.keys()
+             .hasOnly(['uid', 'materialKey', 'kind', 'createdAt']);
+
+      allow update, delete: if false;
+    }
+
     // -------------------------------------------------------------------------
     // Points ledger (append-only)
     // -------------------------------------------------------------------------
@@ -322,7 +406,16 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.status == 'requested'
+        && request.resource.data.rewardId is string
+        && request.resource.data.rewardTitle is string
         && request.resource.data.cost is int
+        && request.resource.data.cost >= 0
+        && request.resource.data.get('stockReserved', false) is bool
+        && exists(/databases/$(database)/documents/rewards/$(request.resource.data.rewardId))
+        && rewardData(request.resource.data.rewardId).get('active', false) == true
+        && rewardData(request.resource.data.rewardId).get('stock', 0) >= 0
+        && request.resource.data.cost == rewardData(request.resource.data.rewardId).get('cost', -1)
+        && request.resource.data.rewardTitle == rewardData(request.resource.data.rewardId).get('title', '')
         && get(/databases/$(database)/documents/users/$(request.auth.uid))
              .data.get('points', 0) >= request.resource.data.cost;
 
@@ -350,6 +443,11 @@ service cloud.firestore {
 
     match /moderation_log/{logId} {
       allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /notification_events/{eventId} {
+      allow read: if isSignedIn();
       allow write: if false;
     }
 

@@ -1,0 +1,85 @@
+rules_version = '2';
+
+// The file store of the contribution system.
+//
+// Every upload is tagged with `uid` and `status`. Pending files are private to
+// their owner and moderators; only `approved` files are public.
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && (
+          firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid))
+          || (firestore.exists(/databases/(default)/documents/users/$(request.auth.uid))
+            && firestore.get(/databases/(default)/documents/users/$(request.auth.uid))
+                 .data.get('isAdmin', false) == true)
+        );
+    }
+
+    function requestHasMetadata() {
+      return request.resource.keys().hasAny(['metadata'])
+        && request.resource.metadata != null;
+    }
+
+    function resourceHasMetadata() {
+      return resource != null
+        && resource.keys().hasAny(['metadata'])
+        && resource.metadata != null;
+    }
+
+    function isValidUpload() {
+      return request.resource.size <= 20 * 1024 * 1024
+        && (request.resource.contentType == null
+          || request.resource.contentType == 'application/pdf'
+          || request.resource.contentType == 'application/octet-stream');
+    }
+
+    function isApprovedFile() {
+      return resourceHasMetadata()
+        && resource.metadata.get('status', '') == 'approved';
+    }
+
+    function ownerKeepsPending() {
+      return requestHasMetadata()
+        && request.resource.metadata.get('uid', '') == request.auth.uid
+        && request.resource.metadata.get('status', '') == 'pending';
+    }
+
+    function adminMetadataValid() {
+      return requestHasMetadata()
+        && request.resource.metadata.get('uid', '') == uid
+        && (request.resource.metadata.get('status', '') == 'pending'
+          || request.resource.metadata.get('status', '') == 'approved'
+          || request.resource.metadata.get('status', '') == 'rejected');
+    }
+
+    match /contributions/{uid}/{fileName} {
+      allow read: if isApprovedFile()
+        || (isSignedIn() && request.auth.uid == uid)
+        || (isSignedIn() && isAdmin());
+
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && isValidUpload()
+        && requestHasMetadata()
+        && request.resource.metadata.get('uid', '') == request.auth.uid
+        && request.resource.metadata.get('status', '') == 'pending';
+
+      allow update: if isValidUpload()
+        && ((isSignedIn() && request.auth.uid == uid && ownerKeepsPending())
+          || (isSignedIn() && isAdmin() && adminMetadataValid()));
+
+      allow delete: if (isSignedIn() && request.auth.uid == uid)
+        || (isSignedIn() && isAdmin());
+    }
+  }
+}
